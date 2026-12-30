@@ -5,6 +5,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define SCALE    {{ '%-15s' | format(scale) }} /* turns the whole numbers into the unit of the output */
+#define NEWEST   {{ '%-15s' | format(model.newest) }} /* the input with the newest value */
+
 /*
  * One node of the tree. It goes right if its input is above the threshold, and left if not.
  *
@@ -23,7 +26,7 @@ static const node_t nodes[{{ tables.nodes | length }}] = {
 {% endfor %}
 };
 
-/* One row per leaf, one number per output. The change from the newest value is (base + number) * scale, see predict(). */
+/* The answer of every leaf, one whole number per output: number * SCALE is the change from the newest value. */
 static const int16_t leaves[{{ tables.leaves | length }}][MODEL_OUTPUTS] = {
 {{ tables.leaves | lines(1) }}};
 
@@ -58,14 +61,9 @@ static int32_t find_leaf(const float input[MODEL_INPUTS])
 
 void predict(const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS])
 {
-    static const int32_t base[MODEL_OUTPUTS] = { {{- model.base | join(", ") -}} };
-    const float scale = {{ scale }};
-{% if model.newest is not none %}
-    const float newest = input[{{ model.newest }}];
-{% endif %}
     const int16_t *leaf = leaves[find_leaf(input)];
 
     for (uint32_t i = 0; i < MODEL_OUTPUTS; i++) {
-        output[i] = {{ "newest + " if model.newest is not none }}(float)(base[i] + leaf[i]) * scale;
+        output[i] = input[NEWEST] + (float)leaf[i] * SCALE;
     }
 }

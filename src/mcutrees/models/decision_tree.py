@@ -18,7 +18,6 @@ def train(table: Table, settings: dict) -> TreeModel:
         return TreeModel("decision_tree", task, table.shape, (whole,), np.zeros(value.shape[1], np.int32))
 
     tree = DecisionTreeRegressor(**options).fit(table.features, table.targets).tree_
-    mean = np.atleast_1d(table.targets.mean(axis=0, dtype=np.float64))      # the leaves hold the distance to it
-    nodes = dict(feature=tree.feature, threshold=tree.threshold, left=tree.children_left, right=tree.children_right,
-                 value=tree.value[:, :, 0] - mean)
-    return whole_number_model("decision_tree", task, table.shape, [nodes], mean)
+    value = tree.value[:, :, 0]
+    nodes = dict(feature=tree.feature, threshold=tree.threshold, left=tree.children_left, right=tree.children_right, value=value)
+    return whole_number_model("decision_tree", task, table.shape, [nodes], np.zeros(value.shape[1]))

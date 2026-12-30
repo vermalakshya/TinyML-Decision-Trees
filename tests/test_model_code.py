@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,8 +14,8 @@ import pytest
 from mcutrees import UserError
 from mcutrees.features.timeseries import RawWindow, Table
 from mcutrees.firmware.model_code import (
-    LEFT_IS_LEAF, NEVER_RIGHT, RIGHT_IS_LEAF, make_decision_tree_tables, make_model_code, make_shared_tables,
-    make_tables, returns_class,
+    LEFT_IS_LEAF, NEVER_RIGHT, RIGHT_IS_LEAF, make_compressed_tables, make_model_code, make_shared_tables, make_tables,
+    returns_class,
 )
 from mcutrees.models import decision_tree
 from mcutrees.models.boosting import compressed, shared, standard
@@ -119,15 +120,9 @@ MODELS = [
 def test_same_answers_as_python(train, task, classes, options, tmp_path):
     table = make_table(task, classes)
     model = train(table, SETTINGS)
+    if task == "forecasting":
+        model = replace(model, newest=7)
     assert_same(tmp_path, model, np.concatenate([table.features, near_thresholds(model, table.features)]), options)
-
-
-@pytest.mark.parametrize("train", [decision_tree.train, standard.train])
-def test_forecast_starts_at_the_newest_sample(train, tmp_path):
-    table = make_table("forecasting")
-    model = train(table, SETTINGS)
-    model = TreeModel(**{**vars(model), "newest": 7})
-    assert_same(tmp_path, model, table.features)
 
 
 @pytest.mark.parametrize("options", [("-O2",), ("-O3", "-ffast-math")], ids=["O2", "fast-math"])
@@ -140,6 +135,9 @@ def test_silent_signal_answers_the_same_on_the_chip(train, options, tmp_path):
     model = train(table, SETTINGS)
     code, outputs = build(tmp_path, model, "Generic_256Input_FFTBIN_16Feature_8Frame", options)
     on_chip = np.where(silent, np.float32(-np.inf), table.features)
+    if returns_class(model):
+        np.testing.assert_array_equal(call_class(code.predict, on_chip), model.predict(table.features))
+        return
     np.testing.assert_array_equal(call(code.predict, outputs, on_chip), call(code.predict, outputs, table.features))
     np.testing.assert_array_equal(call(code.predict, outputs, on_chip).argmax(axis=1), model.predict(table.features))
 
@@ -188,24 +186,23 @@ def small_tree():
     )
 
 
-def test_tables_of_a_small_tree():
-    model = TreeModel("boosting", "regression", (1, 9, 1), (small_tree(), leaf_only([7]), small_tree()), np.int32([1]))
+def test_tables_of_small_trees(tmp_path):
+    model = TreeModel("boosting", "regression", (1, 9, 1), (small_tree(), leaf_only([7]), small_tree()), np.int32([1]), shift=3)
     tables = make_tables(model)
-    one, minus_one, two = 0x3F800000, 0xBF800000 - 2**32, 0x40000000
-    assert tables.questions[:4] == [
-        (one, 5 * 4 + RIGHT_IS_LEAF, 0),
-        (minus_one ^ 0x7FFFFFFF, 6 * 4, 2),
-        (0, 7 * 4 + LEFT_IS_LEAF + RIGHT_IS_LEAF, 1),
-        (two, 8 * 4 + LEFT_IS_LEAF + RIGHT_IS_LEAF, 3),
+    assert tables.nodes[:5] == [
+        ("1.0f", 5 * 4 + RIGHT_IS_LEAF, 0), ("-1.0f", 6 * 4, 2),
+        ("0.0f", 7 * 4 + LEFT_IS_LEAF + RIGHT_IS_LEAF, 1), ("2.0f", 8 * 4 + LEFT_IS_LEAF + RIGHT_IS_LEAF, 3),
+        ("0.0f", LEFT_IS_LEAF + RIGHT_IS_LEAF, 5),      # a tree without a question
     ]
-    assert tables.leaves[:5] == [[10], [20], [30], [40], [50]]
-    assert tables.roots == [0, 4]
-    assert tables.base == [8]       # the tree without a question always adds 7
+    assert tables.leaves == [[10], [20], [30], [40], [50], [7], [7], [10], [20], [30], [40], [50]]
+    assert tables.roots == [0, 4, 5]
+    rows = np.random.default_rng(6).normal(0, 2, (200, 9)).astype(np.float32)
+    assert_same(tmp_path, model, near_thresholds(model, rows))
 
 
 @pytest.mark.parametrize("task, trees, base", [
     ("regression", [leaf_only([7])], [1]),
-    ("classification", [leaf_only([7], output=1)], [1, 2, 3]),
+    ("classification", [leaf_only([value], output) for output, value in enumerate([3, 7, 5])], [1, 2, 3]),
     ("classification", [leaf_only([5])], [-9]),
     ("forecasting", [leaf_only([1, 2])], [3, 4]),
 ])
@@ -236,7 +233,7 @@ def test_shared_trees_are_filled_up():
 def test_equal_leaves_are_stored_once():
     leaves = np.array([[0, 0, 0], [1, 2, 3], [4, 5, 6]])
     tree = make_tree([0, -1, -1], [1.0, 0, 0], [1, -1, -1], [2, -1, -1], leaves)
-    tables = make_tables(TreeModel("compressed_boosting", "classification", (1, 8, 1), (tree,) * 9, np.int32([0, 0, 0])))
+    tables = make_compressed_tables(TreeModel("compressed_boosting", "classification", (1, 8, 1), (tree,) * 9, np.int32([0, 0, 0])))
     assert tables.patterns == [[1, 2, 3], [4, 5, 6]]
     assert tables.leaves == [0, 1] * 9
 
@@ -246,25 +243,9 @@ def class_tree(feature, threshold, left, right, value):
     return TreeModel("decision_tree", "classification", (1, 8, 1), (tree,), np.zeros(tree.value.shape[1], np.int32))
 
 
-def test_rows_of_a_decision_tree(tmp_path):
-    """A question with a leaf on the right, one without a leaf, and two with leaves on both sides."""
-    tree = small_tree()
-    model = TreeModel("decision_tree", "regression", (1, 9, 1), (tree,), np.int32([-5]), shift=3)
-    tables = make_decision_tree_tables(model)
-    assert tables.nodes == [
-        ("1.0f", 5 * 4 + RIGHT_IS_LEAF, 0), ("-1.0f", 6 * 4, 2),
-        ("0.0f", 7 * 4 + LEFT_IS_LEAF + RIGHT_IS_LEAF, 1), ("2.0f", 8 * 4 + LEFT_IS_LEAF + RIGHT_IS_LEAF, 3),
-    ]
-    assert tables.leaves == [[10], [20], [30], [40], [50]]
-    rows = np.random.default_rng(6).normal(0, 2, (200, 9)).astype(np.float32)
-    assert_same(tmp_path, model, near_thresholds(model, rows))
-
-
-@pytest.mark.parametrize("task, value, base", [
-    ("classification", [0, 255], [0, 0]), ("regression", [7], [-1]), ("forecasting", [1, 2], [3, 4]),
-])
-def test_decision_tree_with_a_constant_answer(task, value, base, tmp_path):
-    model = TreeModel("decision_tree", task, (1, 8, 1), (leaf_only(value),), np.int32(base), shift=2)
+@pytest.mark.parametrize("task, value", [("classification", [0, 255]), ("regression", [7]), ("forecasting", [1, 2])])
+def test_decision_tree_with_a_constant_answer(task, value, tmp_path):
+    model = TreeModel("decision_tree", task, (1, 8, 1), (leaf_only(value),), np.zeros(len(value), np.int32), shift=2, newest=7)
     assert_same(tmp_path, model, np.arange(16, dtype=np.float32).reshape(2, 8))
 
 
@@ -272,7 +253,7 @@ def test_threshold_text_is_the_same_float():
     values = np.random.default_rng(7).integers(0, 0x7F800000, 5000).astype(np.uint32).view(np.float32)
     for value in [*values, *-values, *np.float32([0, 5, 1e-45, 3.4028235e38, 16777216])]:
         model = class_tree([0, -1, -1], [value, 0, 0], [1, -1, -1], [2, -1, -1], [[0, 0], [1, 0], [0, 1]])
-        text = make_decision_tree_tables(model).nodes[0][0]
+        text = make_tables(model).nodes[0][0]
         assert re.fullmatch(r"-?\d+(\.\d+)?(e[+-]\d+)?f", text) and ("." in text or "e" in text)
         assert np.float32(text[:-1]) == value and len(re.sub(r"e.*|\D", "", text).strip("0")) <= 9
 
@@ -281,18 +262,18 @@ def test_model_must_fit():
     with pytest.raises(UserError, match="more than 16384 inputs"):
         make_tables(TreeModel("boosting", "regression", (1, 20_000, 1), (small_tree(),), np.int32([0])))
     with pytest.raises(UserError, match="too large"):
-        make_tables(TreeModel("boosting", "regression", (1, 9, 1), (small_tree(),) * 20_000, np.int32([0])))
+        make_compressed_tables(TreeModel("compressed_boosting", "classification", (1, 9, 1), (small_tree(),) * 20_000, np.int32([0])))
 
 
 def test_header_explains_input_and_output():
-    model = TreeModel("boosting", "classification", (2, 8, 16), (small_tree(),), np.int32([0]))
+    model = TreeModel("compressed_boosting", "classification", (2, 8, 16), (leaf_only([1, 2]),), np.int32([0, 0]))
     preset = SimpleNamespace(name="motor", features="Generic_256Input_FFTBIN_16Feature_8Frame")
     header = make_model_code(model, ("off", "on"), preset)[0]
     for text in ("#define MODEL_INPUTS   256", "#define MODEL_OUTPUTS  2", "output[1]  on", preset.features, "after 8 frames"):
         assert text in header
 
 
-def test_header_of_a_decision_tree():
+def test_header_of_a_model_that_returns_the_class():
     model = class_tree([0, -1, -1], [1.0, 0, 0], [1, -1, -1], [2, -1, -1], [[0, 0], [1, 0], [0, 1]])
     header = make_model_code(model, ("off", "on"), SimpleNamespace(name="motor", features=RawWindow(8)))[0]
     assert "int predict(const float input[MODEL_INPUTS]);" in header and " *   1  on\n" in header

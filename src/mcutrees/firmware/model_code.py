@@ -1,17 +1,17 @@
 """Makes model.h and model.c: the trees as constant tables, and the function that walks them.
 
-A decision tree has its own template for every task, in templates/decision_tree:
+Decision trees and boosted trees have a template for every task, in templates/decision_tree and templates/boosting:
 
     nodes       threshold, input and next (8 bytes)
-    leaves      the class, or one scaled number per output
+    leaves      the answer of a leaf, or what it adds to every sum
+    roots       the first node of a tree
 
-Boosted trees (templates/trees.c), one row per question, leaf or tree:
+Compressed trees (templates/trees.c), one row per question, leaf or tree:
 
     questions   threshold, input and next (8 bytes)
     leaves      what a leaf adds to the scores, or its row in `patterns` if that is smaller
     patterns    the different rows of scores
     roots       the first question of a tree
-    outputs     the score a tree adds to, if every tree has only one
 
 In both, the left answer of a question is the next row, unless it is a leaf. `next` holds what is left to know: the row of
 the first leaf below the question, or the rows to skip to the right answer if there is no leaf below it.
@@ -43,19 +43,19 @@ NEVER_RIGHT = 2**15 - 1                 # no number of a shared tree is above th
 
 
 @dataclass
-class DecisionTreeTables:
-    nodes: list[tuple[str, int, int]]       # threshold as C code, input and next
-    leaves: list                            # classes, or rows of scores
+class TreeTables:
+    nodes: list[tuple[str, int, int]] = field(default_factory=list)     # threshold as C code, input and next
+    leaves: list = field(default_factory=list)      # classes, or rows of numbers
+    roots: list[int] = field(default_factory=list)
 
 
 @dataclass
-class TreeTables:
+class CompressedTables:
     base: list[int]             # the scores before the first tree
     questions: list[tuple[int, int, int]] = field(default_factory=list)
     leaves: list = field(default_factory=list)      # rows of scores, or row numbers of `patterns`
     patterns: list[list[int]] = field(default_factory=list)
     roots: list[int] = field(default_factory=list)
-    outputs: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -70,18 +70,18 @@ class SharedTables:
 
 def returns_class(model: TreeModel) -> bool:
     """If predict() returns the class. All other models write their scores or values into `output`."""
-    return model.type == "decision_tree" and model.task == "classification"
+    return model.type in ("decision_tree", "boosting") and model.task == "classification"
 
 
 def make_model_code(model: TreeModel, classes: tuple[str, ...], experiment: Experiment) -> tuple[str, str]:
     """The text of model.h and model.c."""
     preset = experiment.features if isinstance(experiment.features, str) else None
-    if model.type == "decision_tree":
-        code, tables = f"decision_tree/{model.task}.c", make_decision_tree_tables(model)
-    elif model.view:
+    if model.type == "shared_boosting":
         code, tables = "shared_trees.c", make_shared_tables(model)
+    elif model.type == "compressed_boosting":
+        code, tables = "trees.c", make_compressed_tables(model)
     else:
-        code, tables = "trees.c", make_tables(model)
+        code, tables = f"{model.type}/{model.task}.c", make_tables(model)
     content = {
         "name": experiment.name,
         "model": model,
@@ -98,22 +98,25 @@ def make_model_code(model: TreeModel, classes: tuple[str, ...], experiment: Expe
     return TEMPLATES.get_template("model.h").render(content), TEMPLATES.get_template(code).render(content)
 
 
-def make_decision_tree_tables(model: TreeModel) -> DecisionTreeTables:
-    """The tables of a single tree."""
-    _check_inputs(model)
-    tree = model.trees[0]
-    rows, leaves = _rows(tree)
-    nodes = [(_float_text(tree.threshold[node]), number, after) for node, number, after in rows]
-    if not nodes:       # the training found no question: use one with the same answer on both sides
-        nodes, leaves = [("0.0f", LEFT_IS_LEAF + RIGHT_IS_LEAF, 0)], [0, 0]
-    values = tree.value[leaves]
-    return DecisionTreeTables(nodes, (values.argmax(axis=1) if model.task == "classification" else values).tolist())
-
-
 def make_tables(model: TreeModel) -> TreeTables:
-    """The tables of normal trees."""
+    """The tables of a decision tree or of boosted trees."""
     _check_inputs(model)
-    tables = TreeTables(_base_with_constant_trees(model))
+    tables = TreeTables()
+    for tree in model.trees:
+        rows, leaves = _rows(tree)
+        tables.roots.append(len(tables.nodes))
+        for node, number, after in rows:
+            first_leaf = len(tables.leaves) if number % 4 else 0
+            tables.nodes.append((_float_text(tree.threshold[node]), number, first_leaf + after))
+        values = tree.value[leaves]
+        tables.leaves += (values.argmax(axis=1) if model.type == "decision_tree" and returns_class(model) else values).tolist()
+    return tables
+
+
+def make_compressed_tables(model: TreeModel) -> CompressedTables:
+    """The tables of compressed trees."""
+    _check_inputs(model)
+    tables = CompressedTables(_base_with_constant_trees(model))
     for tree in model.trees:
         if tree.questions:
             _add_tree(tables, tree)
@@ -161,11 +164,9 @@ def _base_with_constant_trees(model: TreeModel) -> list[int]:
     return base.tolist()
 
 
-def _add_tree(tables: TreeTables, tree: Tree) -> None:
+def _add_tree(tables: CompressedTables, tree: Tree) -> None:
     rows, leaves = _rows(tree)
     tables.roots.append(len(tables.questions))
-    if tree.output is not None:
-        tables.outputs.append(tree.output)
     for node, number, after in rows:
         first_leaf = len(tables.leaves) if number % 4 else 0
         tables.questions.append((_float_order(tree.threshold[node]), number, first_leaf + after))
@@ -174,6 +175,8 @@ def _add_tree(tables: TreeTables, tree: Tree) -> None:
 
 def _rows(tree: Tree) -> tuple[list[tuple[int, int, int]], list[int]]:
     """The questions of a tree in the order of the C table, each with its `input` and `next`, and the leaves."""
+    if not tree.questions:      # C needs at least one: it has the same leaf on both sides
+        return [(0, LEFT_IS_LEAF + RIGHT_IS_LEAF, 0)], [0, 0]
     order = _left_first(tree)
     row = {node: number for number, node in enumerate(order)}
     rows, leaves = [], []
@@ -208,9 +211,9 @@ def _float_order(value: np.float32) -> int:
     return bits if bits >= 0 else bits ^ 0x7FFFFFFF
 
 
-def _use_patterns(tables: TreeTables) -> None:
+def _use_patterns(tables: CompressedTables) -> None:
     """Leaves often have the same scores. Store every row of scores once, if that is smaller."""
-    if not tables.leaves or len(tables.leaves[0]) == 1:
+    if not tables.leaves:
         return
     patterns, rows = np.unique(tables.leaves, axis=0, return_inverse=True)
     row_size = patterns.shape[1] * (2 if _c_type(patterns) == "int16_t" else 1)

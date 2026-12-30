@@ -247,14 +247,14 @@ forever for the neural network accelerator.
 - For classification with your own dataset, write your class names in `App_Ai_ClassDetected`, in the order of the list in
   `model.h`.
 
-**`decision_tree` for classification** is simpler, because `predict()` returns the number of the class:
+**`decision_tree` and `boosting` for classification** are simpler, because `predict()` returns the number of the class:
 
 - Replace `tvmgen_default_run(&inputs, &outputs);` with `classDetected = predict(App_Ai_ModelInput);`
 - Delete the lines from `// Compare the output of the model` to the end of the `for` loop that finds the class, and the
   variable `possibleClass`. Keep the line with `Class detected`.
 
 **Step 5: check the output exactly.** The example accepts an error of up to 1.0. Add this above `Class detected` for a
-`decision_tree` for classification. Both numbers must be 0:
+`decision_tree` or `boosting` for classification. Both numbers must be 0:
 
 ```c
 int featureErrors = FE_compareModelInput(model_test_input, App_Ai_ModelInput);
@@ -316,15 +316,16 @@ void on_new_frame(void)
 }
 ```
 
-For a `decision_tree` for classification, leave out `output` and use `int number = predict(features);`
+With `decision_tree` or `boosting` for classification, leave out `output` and use `int number = predict(features);`
 
 A preset that ends with `8Frame` needs 8 frames before the first answer is valid.
 
 **With raw windows**, no feature extraction is needed: put the window into the input of `predict()`, all samples of signal 1
 first, oldest first, then signal 2, and so on.
 
-**The output:** a `decision_tree` for classification returns the number of the class, see the list in `model.h`. The other
-models write into `output`: one score per class (the highest wins), one number for regression, or the next values for forecasting.
+**The output:** `decision_tree` and `boosting` return the number of the class for classification, see the list in
+`model.h`. The other models write into `output`: one score per class (the highest wins), one number for regression, or the next
+values for forecasting.
 
 ## 8. Problems and solutions
 

@@ -1,6 +1,7 @@
 """user_input_config.h and test_vector.c, next to the model."""
 
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -93,6 +94,8 @@ def write(folder, train, task, features):
     dataset = make_dataset(task)
     tables = build_tables(dataset, task, features, Forecast(1, 2) if task == "forecasting" else None)
     model = train(tables["train"], SETTINGS)
+    if task == "forecasting":
+        model = replace(model, newest=15)
     write_firmware(folder, model, tables, dataset, SimpleNamespace(name="motor", features=features))
     return model, tables
 

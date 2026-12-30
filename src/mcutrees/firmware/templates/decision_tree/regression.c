@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define SCALE    {{ '%-15s' | format(scale) }} /* turns the whole numbers into the unit of the output */
+
 /*
  * One node of the tree. It goes right if its input is above the threshold, and left if not.
  *
@@ -23,7 +25,7 @@ static const node_t nodes[{{ tables.nodes | length }}] = {
 {% endfor %}
 };
 
-/* The answer of a leaf is (base + leaf) * scale, see predict(). */
+/* The answer of every leaf, as a whole number: leaf * SCALE is the real value. */
 static const int16_t leaves[{{ tables.leaves | length }}] = {
 {{ tables.leaves | map("first") | list | lines(16) }}};
 
@@ -58,8 +60,5 @@ static int32_t find_leaf(const float input[MODEL_INPUTS])
 
 void predict(const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS])
 {
-    const int32_t base = {{ model.base[0] }};
-    const float scale = {{ scale }};
-
-    output[0] = (float)(base + leaves[find_leaf(input)]) * scale;
+    output[0] = (float)leaves[find_leaf(input)] * SCALE;
 }

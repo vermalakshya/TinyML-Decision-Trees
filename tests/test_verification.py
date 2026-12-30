@@ -1,6 +1,7 @@
 """The build with TI's compiler. Most tests use a stand-in for it; the last ones run if TI's compiler is installed."""
 
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -83,6 +84,8 @@ def test_format_size(size, text):
 @pytest.mark.parametrize("train, task, classes", MODELS)
 def test_ti_compiler_builds_every_model(train, task, classes, tmp_path):
     model = train(make_table(task, classes), SETTINGS)
+    if task == "forecasting":
+        model = replace(model, newest=7)
     write(tmp_path, model)
     memory = verify(tmp_path / "model.c", model)
     assert 0 < memory.flash < 64 * 1024 and memory.stack < 1024

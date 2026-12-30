@@ -29,10 +29,6 @@ static const uint8_t leaves[{{ tables.leaves | length }}] = {
 
 static const {{ tables.patterns | c_type }} patterns[{{ tables.patterns | length }}][SCORES] = {
 {{ tables.patterns | lines(1) }}};
-{% elif tables.leaves[0] | length == 1 %}
-/* What a leaf adds to the score. */
-static const {{ tables.leaves | c_type }} leaves[{{ tables.leaves | length }}] = {
-{{ tables.leaves | map("first") | list | lines(16) }}};
 {% else %}
 /* What a leaf adds to each score. */
 static const {{ tables.leaves | c_type }} leaves[{{ tables.leaves | length }}][SCORES] = {
@@ -43,12 +39,6 @@ static const {{ tables.leaves | c_type }} leaves[{{ tables.leaves | length }}][S
 static const uint16_t roots[TREES] = {
 {{ tables.roots | lines(16) }}};
 
-{% if tables.outputs and model.base | length > 1 %}
-/* The score that every tree adds to. */
-static const {{ "uint8_t" if model.base | length <= 256 else "uint16_t" }} tree_score[TREES] = {
-{{ tables.outputs | lines(24) }}};
-
-{% endif %}
 /* Whole numbers in the same order as the floats, so that compiler options cannot change a comparison. */
 static inline int32_t float_order(float value)
 {
@@ -85,26 +75,15 @@ void predict(const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS])
 
     for (uint32_t tree = 0; tree < TREES; tree++) {
         uint32_t leaf = find_leaf(&questions[roots[tree]], input);
-{% if tables.patterns or tables.leaves[0] | length > 1 %}
         for (uint32_t i = 0; i < SCORES; i++) {
             scores[i] += {{ "patterns[leaves[leaf]][i]" if tables.patterns else "leaves[leaf][i]" }};
         }
-{% elif model.base | length > 1 %}
-        scores[tree_score[tree]] += leaves[leaf];
-{% else %}
-        scores[0] += leaves[leaf];
-{% endif %}
     }
-{% elif model.newest is none %}
+{% else %}
     (void)input;
 {% endif %}
 
-{% if model.base | length < outputs %}
-    output[0] = 0.0f;   /* one score decides between two classes: above 0 is the second one */
-    output[1] = (float)scores[0] * {{ -model.shift | power }};
-{% else %}
     for (uint32_t i = 0; i < SCORES; i++) {
-        output[i] = {{ "input[%d] + " | format(model.newest) if model.newest is not none }}(float)scores[i] * {{ -model.shift | power }};
+        output[i] = (float)scores[i] * {{ -model.shift | power }};
     }
-{% endif %}
 }
