@@ -1,8 +1,8 @@
 """Makes test_vector.c: rows of the dataset with the output the chip must give, in the format of the SDK's AI examples.
 
-There are four sets, and only the first one is active. Sets 0 to 2 are random test rows, of different classes if possible.
-Set 3 is the row of the whole dataset that needs the most questions, for measuring the worst-case CPU cycles. Shared trees
-ask the same number of questions for every row, so there set 3 is one more random test row.
+There are four sets, and only the first one is active. Set 0 is the row of the whole dataset that needs the most questions,
+for measuring the worst-case CPU cycles. Sets 1 to 3 are random test rows, of different classes if possible. Shared trees ask
+the same number of questions for every row, so there set 0 is one more random test row.
 """
 
 from dataclasses import dataclass
@@ -14,7 +14,7 @@ from ..experiment import Experiment
 from ..features.timeseries import PRESETS, RawWindow, Table
 from ..models.tree_model import Tree, TreeModel
 from ..preprocessing.data_loader import SPLITS, Dataset
-from .model_code import TEMPLATES
+from .model_code import TEMPLATES, returns_class
 
 SETS = 4
 SEED = 0
@@ -29,7 +29,7 @@ class VectorSet:
     about: str
     raw: np.ndarray         # the samples of the newest frame, all of the first signal, then of the second, ...
     features: np.ndarray    # the input of predict()
-    output: np.ndarray      # what predict() must give
+    output: np.ndarray      # what predict() must give: a class number, or all it writes into `output`
 
 
 def make_test_vector(model: TreeModel, tables: dict[str, Table], dataset: Dataset, experiment: Experiment) -> str:
@@ -56,8 +56,8 @@ def _make_set(model: TreeModel, table: Table, dataset: Dataset, split: str, row:
 
 
 def _output(model: TreeModel, row: np.ndarray) -> np.ndarray:
-    """What predict() of model.c writes into `output`."""
-    if model.task != "classification":
+    """What predict() of model.c returns, or writes into `output`."""
+    if model.task != "classification" or returns_class(model):
         return model.predict(row).ravel()
     scores = model.scores(row)[0] * 2.0**-model.shift
     return np.float32(scores if len(scores) > 1 else [0, *scores])
@@ -76,7 +76,7 @@ def _choose_rows(model: TreeModel, tables: dict[str, Table]) -> list[tuple[str, 
         unused = np.setdiff1d(group, chosen)
         chosen.append(_steadiest(model, tables["test"], unused if len(unused) else group, rng))
     rows = [("test", row) for row in chosen]
-    return rows if model.view else [*rows, _deepest(model, tables, rng)]
+    return rows if model.view else [_deepest(model, tables, rng), *rows]
 
 
 def _deepest(model: TreeModel, tables: dict[str, Table], rng: np.random.Generator) -> tuple[str, int]:

@@ -14,7 +14,12 @@
 {% endif %}
  *   They must not be NaN.
  *
-{% if model.task == "classification" %}
+{% if returns_class %}
+ * predict() returns the number of the class:
+{% for class in classes %}
+ *   {{ loop.index0 }}  {{ class }}
+{% endfor %}
+{% elif model.task == "classification" %}
  * output: one score per class. The class with the highest score is the answer, and the first one if scores are equal.
 {% for class in classes %}
  *   output[{{ loop.index0 }}]  {{ class }}
@@ -30,13 +35,19 @@
 #define MODEL_H
 
 #define MODEL_INPUTS   {{ inputs }}
+{% if not returns_class %}
 #define MODEL_OUTPUTS  {{ outputs }}
+{% endif %}
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+{% if returns_class %}
+int predict(const float input[MODEL_INPUTS]);
+{% else %}
 void predict(const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS]);
+{% endif %}
 
 #ifdef __cplusplus
 }

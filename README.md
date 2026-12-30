@@ -244,11 +244,25 @@ forever for the neural network accelerator.
   ```
 
 - Replace `tvmgen_default_run(&inputs, &outputs);` with `predict(App_Ai_ModelInput, App_Ai_ModelOutput);`
-- For classification with your own dataset, write your class names in `App_Ai_ClassDetected`, in the order of the
-  `output[...]` list in `model.h`.
+- For classification with your own dataset, write your class names in `App_Ai_ClassDetected`, in the order of the list in
+  `model.h`.
 
-**Step 5: check the output exactly.** The example accepts an error of up to 1.0, so add this below `Golden vectors matched`.
-Both numbers must be 0:
+**`decision_tree` for classification** is simpler, because `predict()` returns the number of the class:
+
+- Replace `tvmgen_default_run(&inputs, &outputs);` with `classDetected = predict(App_Ai_ModelInput);`
+- Delete the lines from `// Compare the output of the model` to the end of the `for` loop that finds the class, and the
+  variable `possibleClass`. Keep the line with `Class detected`.
+
+**Step 5: check the output exactly.** The example accepts an error of up to 1.0. Add this above `Class detected` for a
+`decision_tree` for classification. Both numbers must be 0:
+
+```c
+int featureErrors = FE_compareModelInput(model_test_input, App_Ai_ModelInput);
+error = predict(model_test_input) != golden_output[0];
+LOG("Features more than 1 off: %d, wrong class: %d\n", featureErrors, error);
+```
+
+For all other models, add this below `Golden vectors matched`. Both numbers must be 0:
 
 ```c
 int featureErrors = FE_compareModelInput(model_test_input, App_Ai_ModelInput);
@@ -264,7 +278,7 @@ LOG("Features more than 1 off: %d, outputs not equal: %d\n", featureErrors, outp
 **Step 6: build, run and measure.** The CCS Console shows the class detected, the cycles of the feature extraction
 (`FE cycles per iteration`) and of `predict()` (`Inference cycles per iteration`).
 
-`test_vector.c` has four sets, and set 0 is active. To use another, comment out set 0 and uncomment the other. Set 3 needs the
+`test_vector.c` has four sets, and set 0 is active. To use another, comment out set 0 and uncomment the other. Set 0 needs the
 most questions, so use it for worst-case cycles. For `shared_boosting` all sets cost the same.
 
 ## 7. Use the model in your own firmware
@@ -282,7 +296,7 @@ static float samples[FE_VARIABLES * FE_FRAME_SIZE];     /* the newest frame, fil
 static float scratch[FE_FRAME_SIZE * 4];
 static float history[MODEL_INPUTS];                     /* starts at 0 */
 static float features[MODEL_INPUTS];
-static float scores[MODEL_OUTPUTS];
+static float output[MODEL_OUTPUTS];
 static feature_extraction extraction;
 
 void start(void)
@@ -298,17 +312,19 @@ void start(void)
 void on_new_frame(void)
 {
     FE_runFeatureExtract(&extraction);
-    predict(features, scores);
+    predict(features, output);
 }
 ```
+
+For a `decision_tree` for classification, leave out `output` and use `int number = predict(features);`
 
 A preset that ends with `8Frame` needs 8 frames before the first answer is valid.
 
 **With raw windows**, no feature extraction is needed: put the window into the input of `predict()`, all samples of signal 1
 first, oldest first, then signal 2, and so on.
 
-**The output:** one score per class (the highest wins, order in `model.h`), one number for regression, or the next values for
-forecasting.
+**The output:** a `decision_tree` for classification returns the number of the class, see the list in `model.h`. The other
+models write into `output`: one score per class (the highest wins), one number for regression, or the next values for forecasting.
 
 ## 8. Problems and solutions
 

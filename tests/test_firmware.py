@@ -9,11 +9,12 @@ import pytest
 from mcutrees.features.timeseries import PRESETS, Forecast, RawWindow, build_tables
 from mcutrees.firmware import FILES, write_firmware
 from mcutrees.firmware.feature_config import make_feature_config
+from mcutrees.firmware.model_code import returns_class
 from mcutrees.models import decision_tree
 from mcutrees.models.boosting import compressed, shared, standard
 from mcutrees.models.tree_model import TreeModel, make_tree
 from mcutrees.preprocessing.data_loader import Dataset, Recording
-from test_model_code import build_file, call
+from test_model_code import build_file, call, call_class
 from test_training import SETTINGS
 
 FFT_PRESET = "Generic_32Input_FFTBIN_4Feature_8Frame"
@@ -118,10 +119,13 @@ CASES = [
 
 @pytest.mark.parametrize("train, task, features", CASES)
 def test_golden_output_is_what_the_c_code_gives(train, task, features, tmp_path):
-    write(tmp_path, train, task, features)
+    model, _ = write(tmp_path, train, task, features)
     code, sets = build_file(tmp_path), read_sets(tmp_path)
     assert len(sets) == 4
     for given in sets:
+        if returns_class(model):
+            assert call_class(code.predict, [given.model_test_input]) == given.golden_output.tolist()
+            continue
         output = call(code.predict, len(given.golden_output), [given.model_test_input])
         np.testing.assert_array_equal(output[0], given.golden_output)
 
@@ -149,19 +153,20 @@ def test_only_the_first_set_is_active(tmp_path):
     assert re.findall(r"const float (\w+)", active) == ["raw_input_test", "model_test_input", "golden_output"]
 
 
-def test_the_first_three_sets_are_different_classes_of_the_test_split(tmp_path):
+def test_the_last_three_sets_are_different_classes_of_the_test_split(tmp_path):
     _, tables = write(tmp_path, standard.train, "classification", FFT_PRESET)
-    sets = read_sets(tmp_path)[:3]
+    sets = read_sets(tmp_path)[1:]
     assert {given.split for given in sets} == {"test"}
     assert sorted(tables["test"].targets[[given.row for given in sets]]) == [0, 1, 2]
 
 
-def test_the_last_set_needs_the_most_questions(tmp_path):
-    model, tables = write(tmp_path, standard.train, "classification", FFT_PRESET)
-    last = read_sets(tmp_path)[3]
+@pytest.mark.parametrize("train, share", [(decision_tree.train, 0.6), (standard.train, 0.1)])
+def test_the_first_set_needs_the_most_questions(train, share, tmp_path):
+    model, tables = write(tmp_path, train, "classification", FFT_PRESET)
+    first = read_sets(tmp_path)[0]
     counts = [questions(model, row) for table in tables.values() for row in table.features]
-    assert questions(model, tables[last.split].features[last.row]) == max(counts)
-    assert np.mean(np.equal(counts, max(counts))) < 0.1
+    assert questions(model, tables[first.split].features[first.row]) == max(counts)
+    assert np.mean(np.equal(counts, max(counts))) < share
 
 
 def questions(model, row):
@@ -193,7 +198,7 @@ def test_rows_close_to_a_threshold_are_not_used(tmp_path):
     write_firmware(tmp_path, model, build_tables(dataset, "regression", features, None), dataset,
                    SimpleNamespace(name="motor", features=features))
     sets = read_sets(tmp_path)
-    assert sets[0].row == sets[3].row == 37
+    assert sets[0].row == sets[1].row == 37
 
 
 def test_a_single_test_row_is_enough(tmp_path):
@@ -202,7 +207,7 @@ def test_a_single_test_row_is_enough(tmp_path):
     tables = build_tables(dataset, "regression", WINDOW, None)
     write_firmware(tmp_path, decision_tree.train(tables["train"], SETTINGS), tables, dataset,
                    SimpleNamespace(name="motor", features=WINDOW))
-    assert [(given.split, given.row) for given in read_sets(tmp_path)[:3]] == [("test", 0)] * 3
+    assert [(given.split, given.row) for given in read_sets(tmp_path)[1:]] == [("test", 0)] * 3
 
 
 def test_same_files_in_every_run(tmp_path):
