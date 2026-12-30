@@ -59,13 +59,13 @@ def build_file(folder, options=("-O2",)):
     return ctypes.CDLL(str(folder / "model.so"))
 
 
-def call(function, outputs, rows, *first):
+def call(function, outputs, rows):
     """The output for every row."""
     rows = np.ascontiguousarray(rows, np.float32)
     answers = np.full((len(rows), outputs), np.nan, np.float32)
     function.restype = None
     for row, answer in zip(rows, answers):
-        function(*first, row.ctypes.data_as(ctypes.c_void_p), answer.ctypes.data_as(ctypes.c_void_p))
+        function(row.ctypes.data_as(ctypes.c_void_p), answer.ctypes.data_as(ctypes.c_void_p))
     return answers
 
 
@@ -163,22 +163,6 @@ def test_shared_trees_of_every_shape(shape, settings, classes, tmp_path):
     assert_same(tmp_path, model, np.concatenate([table.features, near_thresholds(model, table.features)]))
 
 
-@pytest.mark.parametrize("classes", [2, 3])
-@pytest.mark.parametrize("frames_per_tree", [1, 5, 32])
-def test_live_answers_are_the_same_on_a_running_signal(frames_per_tree, classes, tmp_path):
-    signals, frames = 2, 32
-    model = shared.train(shared_table(signals, frames, 1, classes), SETTINGS | {"frames_per_tree": frames_per_tree})
-    code, outputs = build(tmp_path, model)
-    signal = np.random.default_rng(5).integers(-9, 20, (signals, 700)).astype(np.float32)
-    starts = range(0, 700 - frames, model.view.step)
-    windows = np.stack([signal[:, start:start + frames].ravel() for start in starts])
-    live = ctypes.create_string_buffer(4 * (model.view.positions * len(model.base) + 2))
-    answers = call(code.predict_live, outputs, windows, live)
-    np.testing.assert_array_equal(answers, call(code.predict, outputs, windows))
-    assert len(np.unique(answers, axis=0)) > 10
-    assert f"#define MODEL_LIVE_STEP  {model.view.step}\n" in (tmp_path / "model.h").read_text()
-
-
 def leaf_only(value, output=None):
     return make_tree([-1], [0.0], [-1], [-1], np.array([value]), output)
 
@@ -216,22 +200,6 @@ def test_tables_of_a_small_tree():
 def test_model_without_questions(task, trees, base, tmp_path):
     model = TreeModel("boosting", task, (1, 8, 1), tuple(trees), np.int32(base), newest=7 if task == "forecasting" else None)
     assert_same(tmp_path, model, np.arange(16, dtype=np.float32).reshape(2, 8))
-
-
-def test_live_only_looks_at_the_newest_position(tmp_path):
-    table = shared_table(1, 32, 1)
-    model = shared.train(table, SETTINGS | {"frames_per_tree": 5})
-    code, outputs = build(tmp_path, model)
-    first = table.features[0]
-    second = np.concatenate([first[model.view.step:], table.features[1][:model.view.step]])
-    oldest_changed = second.copy()
-    oldest_changed[:(model.view.positions - 1) * model.view.step] = 1000
-    answers = []
-    for window in second, oldest_changed:
-        live = ctypes.create_string_buffer(4 * (model.view.positions * len(model.base) + 2))
-        answers.append(call(code.predict_live, outputs, [first, window], live)[1])
-    np.testing.assert_array_equal(*answers)
-    np.testing.assert_array_equal(answers[0], call(code.predict, outputs, [second])[0])
 
 
 def test_shared_model_without_questions(tmp_path):

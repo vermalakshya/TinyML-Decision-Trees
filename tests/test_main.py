@@ -91,14 +91,6 @@ def test_report_shows_the_memory(run, tmp_path, capsys, monkeypatch):
 """)
 
 
-def test_report_shows_the_live_function(run, tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr("mcutrees.main.verify", lambda code, model: Memory(flash=633, ram=40, stack=40, input=16, live=118))
-    assert run(REGRESSION) == 0
-    assert "memory    flash 633 B, flash for predict_live + 118 B, ram 40 B" in capsys.readouterr().out
-    report = (tmp_path / "out" / "pump" / "decision_tree" / "report.md").read_text(encoding="utf-8")
-    assert "| 633 B | + 118 B" in report
-
-
 def test_report_has_no_memory_section_without_the_compiler(run, tmp_path, monkeypatch):
     monkeypatch.setattr("mcutrees.main.verify", lambda code, model: None)
     assert run(REGRESSION) == 0

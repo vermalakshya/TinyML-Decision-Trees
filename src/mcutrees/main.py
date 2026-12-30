@@ -64,10 +64,8 @@ def _describe_best(best: Trial) -> str:
 
 def _describe_memory(memory: Memory) -> dict[str, str]:
     """The memory sizes of a model, by name."""
-    live = {"Flash for predict_live": f"+ {format_size(memory.live)}"} if memory.live else {}
     return {
         "Flash": format_size(memory.flash),
-        **live,
         "RAM": format_size(memory.ram),
         "Stack": format_size(memory.stack),
         "Input": format_size(memory.input),

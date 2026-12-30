@@ -208,8 +208,7 @@ With TI's compiler, the report also has:
 | Size | Meaning |
 | --- | --- |
 | Flash | Code and tables of the model, without the SDK's feature extraction |
-| Flash for predict_live | `shared_boosting` only: added if your firmware calls `predict_live()` |
-| RAM | What `predict_live()` keeps between two calls |
+| RAM | What the model keeps between two calls: nothing |
 | Stack | The most that one call uses |
 | Input | The array passed to `predict()` |
 
@@ -310,9 +309,6 @@ first, oldest first, then signal 2, and so on.
 
 **The output:** one score per class (the highest wins, order in `model.h`), one number for regression, or the next values for
 forecasting.
-
-**Faster shared boosting:** `predict_live()` keeps the scores of earlier frames and only runs the trees on the newest one.
-`model.h` explains how to call it. With a `RAW` preset its scores can differ slightly from `predict()`.
 
 ## 8. Problems and solutions
 

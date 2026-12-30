@@ -3,9 +3,8 @@
 A tree sees `frames_per_tree` frames at a time. A leaf that is reached at three positions counts three times, so the leaf
 scores are fitted to that sum. As in compressed.py, a round grows one tree with a score for every class in each leaf.
 
-The firmware can keep the scores of earlier frames and only calculate the newest one. Presets that subtract the mean of the
-window would make those kept scores wrong. `differences_only` is for them: every question is then about the difference of two
-samples of one signal, in which the mean drops out.
+Presets that subtract the mean of the window are trained with `differences_only`: every question is then about the difference of
+two samples of one signal, in which the mean drops out.
 """
 
 import numpy as np

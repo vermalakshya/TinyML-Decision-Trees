@@ -29,43 +29,14 @@
 #ifndef MODEL_H
 #define MODEL_H
 
-{% if model.view %}
-#include <stdint.h>
-
-{% endif %}
 #define MODEL_INPUTS   {{ inputs }}
 #define MODEL_OUTPUTS  {{ outputs }}
-{% if model.view %}
-
-/* For predict_live(): how far the signal moves on between two calls, in {{ "samples" if model.shape[2] == 1 else "frames" }}. */
-#define MODEL_LIVE_STEP  {{ model.view.step }}
-{% endif %}
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 void predict(const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS]);
-{% if model.view %}
-
-/*
- * The faster way for a running signal. It keeps the scores of earlier calls, and runs the trees only on the newest part.
- * Call it every time the signal has moved on by exactly MODEL_LIVE_STEP {{ "samples" if model.shape[2] == 1 else "frames" }}, with the same input as for predict().
- * Set `live` to 0 before the first call and after a gap in the signal: static model_live_t live = {0};
-{% if preset and "RAW" in preset %}
- * The output can differ slightly from predict(), because this preset subtracts the mean of every input.
-{% else %}
- * The output is the same as from predict().
-{% endif %}
- */
-typedef struct {
-    int32_t scores[{{ model.view.positions }}][{{ model.base | length }}];
-    uint32_t next;
-    uint32_t is_filled;
-} model_live_t;
-
-void predict_live(model_live_t *live, const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS]);
-{% endif %}
 
 #ifdef __cplusplus
 }

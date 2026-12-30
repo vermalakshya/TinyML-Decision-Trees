@@ -102,14 +102,6 @@ def test_nothing_to_learn(train):
     assert train(table, settings).questions == 0
 
 
-def test_shared_trees_see_old_frames_unchanged():
-    """The firmware can keep the scores of earlier positions: one frame later, they only move up by one."""
-    samples = np.random.default_rng(2).normal(size=(2, 9, 3)).astype(np.float32)
-    view = shared.train(make_table("classification"), SETTINGS).view
-    now, later = (view.numbers(samples[:, start:start + 8].reshape(1, -1)) for start in (0, 1))
-    np.testing.assert_array_equal(now[1:], later[:-1])
-
-
 def test_differences_ignore_the_mean_of_the_window():
     rng = np.random.default_rng(3)
     label = np.arange(300) % 3

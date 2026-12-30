@@ -19,18 +19,16 @@ from .. import UserError
 from ..models.tree_model import TreeModel
 
 DEVICE = Path(__file__).parents[3] / "devices" / "am13e230x.yaml"
-PUBLIC = ("predict", "predict_live")
 
 
 @dataclass(frozen=True)
 class Memory:
     """In bytes."""
 
-    flash: int      # code and tables, without predict_live()
-    ram: int        # what stays between two calls; only predict_live() of shared trees needs it
+    flash: int      # code and tables
+    ram: int        # what stays between two calls
     stack: int      # most that one call uses
     input: int      # the array that the firmware passes in
-    live: int = 0   # flash of predict_live(), which only shared trees have. Firmware that never calls it does not contain it
 
 
 def verify(code: Path, model: TreeModel, device_file: Path = DEVICE) -> Memory | None:
@@ -41,7 +39,7 @@ def verify(code: Path, model: TreeModel, device_file: Path = DEVICE) -> Memory |
         print("warning: tiarmclang not found, so the model was not built", file=sys.stderr)
         return None
     memory = _measure(compiler, device["options"], code, model)
-    _check_fit("flash", memory.flash + memory.live, device)
+    _check_fit("flash", memory.flash, device)
     _check_fit("ram", memory.ram + memory.stack + memory.input, device)
     return memory
 
@@ -68,12 +66,9 @@ def _measure(compiler: Path, options: list[str], code: Path, model: TreeModel) -
         built = Path(folder) / "model.o"
         _run(compiler, *options, "-fstack-usage", "-c", code, "-o", built)
         sizes = _run(compiler.with_name(f"tiarmsize{compiler.suffix}"), built).splitlines()[1]
-        symbols = _run(compiler.with_name(f"tiarmnm{compiler.suffix}"), "-S", built)
         stack = _stack(built.with_suffix(".su").read_text(encoding="utf-8"))
     text, data, bss = map(int, sizes.split()[:3])
-    live = _function_size(symbols, "predict_live")
-    kept = model.view.positions * len(model.base) * 4 + 8 if model.view else 0      # model_live_t in model.h
-    return Memory(flash=text + data - live, ram=data + bss + kept, stack=stack, input=int(np.prod(model.shape)) * 4, live=live)
+    return Memory(flash=text + data, ram=data + bss, stack=stack, input=int(np.prod(model.shape)) * 4)
 
 
 def _run(*command: str | Path) -> str:
@@ -84,20 +79,9 @@ def _run(*command: str | Path) -> str:
     return result.stdout
 
 
-def _function_size(symbols: str, name: str) -> int:
-    """A line of the symbols: address, size, type and name. 0 without that function."""
-    lines = [line.split() for line in symbols.splitlines()]
-    return next((int(line[1], 16) for line in lines if len(line) == 4 and line[3] == name), 0)
-
-
 def _stack(usage: str) -> int:
-    """The compiler lists the bytes of every function. A public one calls the others, so in the worst case they add up."""
-    sizes = {}
-    for line in usage.splitlines():
-        place, size, _ = line.split("\t")
-        sizes[place.rsplit(":", 1)[-1]] = int(size)
-    public = max(sizes.pop(name, 0) for name in PUBLIC)
-    return public + sum(sizes.values())
+    """The compiler lists the bytes of every function. predict() calls the others, so in the worst case they add up."""
+    return sum(int(line.split("\t")[1]) for line in usage.splitlines())
 
 
 def _check_fit(kind: str, needed: int, device: dict) -> None:

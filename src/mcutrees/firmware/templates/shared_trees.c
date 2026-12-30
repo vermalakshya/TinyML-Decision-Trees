@@ -4,16 +4,11 @@
 
 #include <stdint.h>
 
-/*
- * Small code. With -O3, TI's compiler repeats the bodies of loops, and copies the trees into both predict() and
- * predict_live(). That is faster, but it makes the code several times larger.
- */
+/* Small code: with -O3, TI's compiler repeats the bodies of loops, which makes the code several times larger. */
 #if defined(__clang__)
 #define SMALL_LOOP  _Pragma("clang loop unroll(disable) vectorize(disable)")
-#define ONE_COPY    __attribute__((noinline))
 #else
 #define SMALL_LOOP
-#define ONE_COPY
 #endif
 
 /* The input: values of a frame, frames of a signal, signals. */
@@ -23,7 +18,7 @@
 
 /* The same trees run at several positions of the input, and all their scores are added up. */
 #define POSITIONS    {{ model.view.positions }}
-#define STEP         MODEL_LIVE_STEP  /* frames from one position to the next */
+#define STEP         {{ model.view.step }}  /* frames from one position to the next */
 #define TREE_FRAMES  {{ model.view.frames }}  /* frames from the first to the last one that a tree sees */
 #define SPACING      {{ model.view.spacing }}  /* 1 uses every frame, 2 every second one, ... */
 #define NUMBERS      {{ tables.numbers }}  /* values that a tree sees */
@@ -108,7 +103,7 @@ static void make_numbers(const float *input, uint32_t position, int16_t *numbers
 }
 
 /* Adds what all trees say about one position. */
-ONE_COPY static void add_scores(const float *input, uint32_t position, int32_t *scores)
+static void add_scores(const float *input, uint32_t position, int32_t *scores)
 {
     int16_t numbers[NUMBERS + 1];
 
@@ -136,26 +131,13 @@ ONE_COPY static void add_scores(const float *input, uint32_t position, int32_t *
 {% else %}
 
 /* The trees ask no question, so every input gets the same scores. */
-ONE_COPY static void add_scores(const float *input, uint32_t position, int32_t *scores)
+static void add_scores(const float *input, uint32_t position, int32_t *scores)
 {
     (void)input;
     (void)position;
     (void)scores;
 }
 {% endif %}
-
-static void write_output(const int32_t *scores, float *output)
-{
-{% if model.base | length == 1 %}
-    output[0] = 0.0f;   /* one score decides between two classes: above 0 is the second one */
-    output[1] = (float)scores[0] * {{ -model.shift | power }};
-{% else %}
-    SMALL_LOOP
-    for (uint32_t i = 0; i < SCORES; i++) {
-        output[i] = (float)scores[i] * {{ -model.shift | power }};
-    }
-{% endif %}
-}
 
 void predict(const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS])
 {
@@ -165,33 +147,14 @@ void predict(const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS])
     for (uint32_t position = 0; position < POSITIONS; position++) {
         add_scores(input, position, scores);
     }
-    write_output(scores, output);
-}
 
-void predict_live(model_live_t *live, const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS])
-{
-    int32_t scores[SCORES] = { {{- tables.base | join(", ") -}} };
-
-    /* Only the last position is new, except in the first call. */
+{% if model.base | length == 1 %}
+    output[0] = 0.0f;   /* one score decides between two classes: above 0 is the second one */
+    output[1] = (float)scores[0] * {{ -model.shift | power }};
+{% else %}
     SMALL_LOOP
-    for (uint32_t position = live->is_filled ? POSITIONS - 1u : 0u; position < POSITIONS; position++) {
-        int32_t *newest = live->scores[live->next];
-
-        SMALL_LOOP
-        for (uint32_t i = 0; i < SCORES; i++) {
-            newest[i] = 0;
-        }
-        add_scores(input, position, newest);
-        live->next = (live->next + 1u) % POSITIONS;
+    for (uint32_t i = 0; i < SCORES; i++) {
+        output[i] = (float)scores[i] * {{ -model.shift | power }};
     }
-    live->is_filled = 1u;
-
-    SMALL_LOOP
-    for (uint32_t position = 0; position < POSITIONS; position++) {
-        SMALL_LOOP
-        for (uint32_t i = 0; i < SCORES; i++) {
-            scores[i] += live->scores[position][i];
-        }
-    }
-    write_output(scores, output);
+{% endif %}
 }
