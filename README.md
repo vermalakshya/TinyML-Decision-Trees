@@ -1,284 +1,340 @@
-# mcutrees
+# TinyML Decision Trees
 
-Train tree models on raw sensor recordings and write C for any microcontroller. The report measures them for the TI AM13E230x (Cortex-M33)
-unless another device is chosen.
-Tasks: classification (which class?), regression (which number?) and forecasting (the next values of a signal?). Algorithms for
-all of them: `decision_tree`, `random_forest`, `gradient_boosting`.
+Train tree models on sensor data and run them on TI microcontrollers, starting with the AM13E230x.
 
-```
-python run.py experiments/generic_timeseries_classification.yaml
-python run.py experiments/generic_timeseries_regression.yaml
-python run.py experiments/generic_timeseries_forecasting.yaml
-```
-
-Each command splits the data, tunes the parameters, fits the best model, scores the test split once, and writes the
-model, a test vector and a test report to `out/<experiment>/`. Needs Python 3.10+, numpy, scipy,
-scikit-learn, PyYAML, jinja2 and matplotlib. Run it from this folder.
-
-Options: `--no-tune` (use the parameters in the file as they are), `--trials N` (default 50).
-Several experiment files can be given at once.
-
-**Smaller multi-class models.** Add `--compress` to train a compressed version of gradient boosting for 3 or more classes.
-It writes to `out/<experiment>_compressed/`; without the option nothing changes. How it works, in plain words, with
-measured sizes: [docs/multiclass_compression.md](docs/multiclass_compression.md).
-
-**Trees shared over time.** Add `--share` when the features have several time steps (8 FFT frames, raw samples, speech). The
-same trees are then reused at every time step, which makes the model smaller and often more accurate. It writes to
-`out/<experiment>_shared/`. `--compress --share` does both and writes to `out/<experiment>_compressed_shared/`. On a running
-signal the generated `_live` function works out only the newest time step and gives the same answers. How it works:
-[docs/shared_trees.md](docs/shared_trees.md).
-
-**All datasets at once.** `experiments/` holds one file per dataset in `data/`, each with all three algorithms:
+You describe the training in a small YAML file. The tool reads your recordings, trains the models and writes each of them as
+C code for a Code Composer Studio (CCS) project.
 
 ```
-python run_all.py
+recordings (.csv)  ->  features  ->  tree models  ->  C code  ->  your CCS project
 ```
 
-It runs them one after another (same options as above), shows the stages of each on screen, carries on past one that
-fails, and collects the results in `out/summary.md`.
-Name experiments to run only those, for example after an interruption: `python run_all.py wisdm_dataset to_model_maker`.
+- **Tasks:** classification, regression, forecasting
+- **Models:** decision tree, gradient boosting, and two smaller forms of boosting for classification
+- **Features:** the presets of the AM13 SDK, or raw samples
 
-## What a run does
+## Contents
 
-1. Reads the dataset and splits it by recording into train / val / test.
-2. Tunes by random search. Each trial is trained on train and scored on val: by `f1_macro` for classification, by `rmse` for
-   regression and forecasting. The smallest model that is about as good as the best one wins: `tune.tolerance` is 0.003 below the highest F1, or
-   2% above the lowest error. Parameters written under `model.params` are fixed and are not searched.
-3. Fits the final model with the chosen parameters on train.
-4. Scores the test split once. Scores come from the model's integer arithmetic, i.e. what the device computes.
-5. Measures the generated C: memory footprint on the device and inference time on this PC (see below).
-6. Writes a folder per algorithm with the model files, and one test vector and one report (see "Output").
+1. [Install](#1-install)
+2. [Quick start](#2-quick-start)
+3. [Prepare your data](#3-prepare-your-data)
+4. [The experiment file](#4-the-experiment-file)
+5. [Results](#5-results)
+6. [Add the model to a CCS project](#6-add-the-model-to-a-ccs-project)
+7. [Use the model in your own firmware](#7-use-the-model-in-your-own-firmware)
+8. [Problems and solutions](#8-problems-and-solutions)
 
-## Data
+## 1. Install
 
-`data/<dataset>/classes/<class>/<recording>.csv` (tensorlab's layout). One file is one recording, one column per signal
-(a header row and a column named like "time" are skipped). Sound can be 16-bit `.wav` files instead, and large recordings `.npy` arrays (the first column is time and is skipped). Optional `annotations/instances_{train,val,test}_list.txt`
-list the files of each split; without them the recordings of every class are split 60/30/10 at random.
-Class indices follow the sorted folder names.
+You need Python 3.10 or newer. In the folder of this repository:
 
-**Regression** (also tensorlab's layout): `data/<dataset>/files/<recording>.csv`, with the target in the last column. The lists in
-`annotations/` are relative to `files/`. The target of a feature row is the mean of the target column over the samples the row is
-made from.
+```
+pip install -e .
+```
 
-## Experiment
+This installs the libraries that the tool needs. You run the tool with `run.py` from this folder.
 
-`experiments/_template.yaml` lists every option with its default and what it does; copy it to start a new experiment.
+**TI's compiler (optional).** With CCS installed, every run also builds the model and reports the memory it needs on the chip.
+The compiler is found by itself if `tiarmclang` is in your `PATH`, or if CCS is in `C:\ti`, `D:\ti` or `~/ti`. Only if it is
+somewhere else, add its `bin` folder to `compiler_folders` in `devices/am13e230x.yaml`.
+
+## 2. Quick start
+
+This example finds six conditions of a motor bearing from its vibration, with TI's dataset `motor_fault_classification_dsk`
+from TensorLab.
+
+1. Copy the dataset to `data/motor_fault_classification_dsk`.
+2. Save this as `experiments/motor_fault.yaml`:
+
+   ```yaml
+   name: motor_fault
+   task: classification
+   dataset: data/motor_fault_classification_dsk
+   features: Generic_256Input_FFTBIN_16Feature_8Frame
+   split: annotations
+   models: [boosting, shared_boosting]
+   tuning: false
+   ```
+
+3. Run it from the repository folder:
+
+   ```
+   python run.py experiments/motor_fault.yaml
+   ```
+
+The results and the C code are in `out/motor_fault/`.
+
+## 3. Prepare your data
+
+A recording is a `.csv` file with one column per signal and one line per sample:
+
+```
+Time,Vibx,Viby,Vibz
+0,-2753,-558,312
+1,-2698,-571,305
+```
+
+The header is optional. Columns with "time" in their name are left out. All recordings need the same columns in the same order.
+
+| Task | The model gives | Files | The answer to learn |
+| --- | --- | --- | --- |
+| `classification` | A class | `data/<dataset>/<class>/*.csv` | The folder name |
+| `regression` | A number | `data/<dataset>/*.csv` | The last column |
+| `forecasting` | The next values of a signal | `data/<dataset>/*.csv` | The column you choose |
+
+TensorLab datasets, with a `classes/` or `files/` folder, work as they are.
+
+### Train, validation and test
+
+Models learn from **train**, the best settings are chosen on **validation**, and the final scores come from **test**.
+
+| `split` | How the data is divided |
+| --- | --- |
+| `amongst_files` | Whole files go to one part. Every class needs at least 3 files. This is the default |
+| `within_files` | Every file is cut in time order. For classes with only one or two files |
+| `annotations` | You list the files of each part. TensorLab datasets come with these lists |
+
+The lists are `instances_train_list.txt`, `instances_val_list.txt` and `instances_test_list.txt` in
+`data/<dataset>/annotations/`, with one recording per line, such as `damaged/recording_01.csv`.
+
+Keep recordings of the same machine and day in one part if you can. Otherwise the scores look better than they will be on a
+new machine.
+
+## 4. The experiment file
+
+Copy `experiments/example.yaml` and change it.
+
+| Setting | Value |
+| --- | --- |
+| `name` | **Needed.** Name of the results folder: letters, digits and `_`, starting with a letter |
+| `task` | **Needed.** `classification`, `regression` or `forecasting` |
+| `dataset` | **Needed.** Path to the dataset |
+| `features` | **Needed.** A preset or raw windows, see [Features](#features) |
+| `models` | **Needed.** A list of [model types](#models) |
+| `forecast` | Forecasting only: `{target: 0, horizon: 2}` predicts the next 2 values of column 0, counted without time columns |
+| `split` | `amongst_files` (default), `within_files` or `annotations` |
+| `ratio` | Shares of train, validation and test, default `[0.6, 0.3, 0.1]`. Not used with `annotations` |
+| `tuning` | `true` (default) or `false`, see [Tuning](#tuning) |
+| `trials` | Settings tried per model type when tuning, default 25 |
+| `settings` | Your own model settings, only with `tuning: false` |
+| `frames_per_tree` | `shared_boosting` only: frames a tree sees at a time, default 1. For raw windows it counts samples, default 1/8 of the window |
+| `metric` | Score that chooses the best settings. Classification: `f1_macro` (default), `accuracy`. Regression: `rmse` (default), `mae`. Forecasting: `rmse` (default), `mae`, `smape` |
+
+### Features
+
+The model sees short pieces of a recording, turned into a list of numbers.
+
+**Presets** (classification only). `Generic_256Input_FFTBIN_16Feature_8Frame` takes 256 samples of a signal (a frame),
+calculates the strength of its frequencies (FFT), sums them into 16 numbers, and joins the numbers of 8 frames.
+
+| Presets | Use |
+| --- | --- |
+| `Generic_<size>Input_FFTBIN_<n>Feature_8Frame` | A good start for most signals |
+| `Generic_<size>Input_FFT_<n>Feature_1Frame` | Every frequency of one frame |
+| `Generic_<size>Input_RAW_<size>Feature_1Frame` | The samples themselves, minus their mean |
+| `FFT1024Input_...` | Arcs in DC cables |
+
+All names are in [`presets.yaml`](src/mcutrees/features/presets.yaml). On the chip, the SDK calculates the same features.
+
+**Raw windows** (every task): `features: {frame_size: 128, stride_size: 0.25}` takes 128 samples, and starts a new window
+every 0.25 x 128 = 32 samples. For regression, the answer of a window is the mean of the last column over it.
+
+### Models
+
+| Model | How it works | Use |
+| --- | --- | --- |
+| `decision_tree` | One tree | Smallest and fastest, often less accurate |
+| `boosting` | Many small trees, each correcting the ones before | A good start for every task |
+| `compressed_boosting` | One tree per round for all classes | Classification with 3 or more classes |
+| `shared_boosting` | Like compressed, and the same trees run at every time step | Classification with several frames or raw windows |
+
+List several to compare them. Each gets its own folder.
+
+### Tuning
+
+With `tuning: true`, every model type is trained `trials` times with random settings. Among the models that score nearly as
+well as the best one (within 0.003, or 2% for errors), the smallest is kept. Start with `tuning: false`.
+
+With `tuning: false`, these defaults are used. Change them with `settings`, such as `settings: {rounds: 50, depth: 5}`:
+
+| Setting | `decision_tree` | `boosting` | `compressed_boosting` | `shared_boosting` |
+| --- | --- | --- | --- | --- |
+| `rounds` | | 40 | 60 | 40 |
+| `depth` | 8 | 4 | 5 | 4 |
+| `leaves_per_tree` | | 16 | 16 | |
+| `learning_rate` | | 0.2 | 0.3 | 0.2 |
+| `min_rows_per_leaf` | 5 | 5 | 5 | 20 |
+
+More `rounds` and `depth` give a larger, slower and often more accurate model.
+
+### Regression and forecasting
 
 ```yaml
-name: rf_waveform                  # C prefix, and the output folder name unless output.name is given
-task: classification               # optional: classification (default) | regression | forecasting
-dataset: data/generic_timeseries_classification
-features: Generic_256Input_FFTBIN_16Feature_8Frame      # one of the presets in src/mcutrees/fe/presets.json
-model:
-  algorithm: random_forest         # decision_tree | random_forest | gradient_boosting
-  params: {n_estimators: 20}       # optional: scikit-learn parameters that stay fixed
-channels: 3                        # optional: the first n signal columns, or a list of column numbers (default: all)
-split: {train: 0.6, val: 0.3, test: 0.1, seed: 0}       # optional
-tune: false                        # optional: no search
-output: {dir: out, name: rf_waveform}      # optional: where the results go: <dir>/<name>/
-device: am13e2_m33                 # optional: src/mcutrees/hw/<device>.yaml, for the memory part of the report
-```
-
-Only `name`, `dataset`, `features` and `model.algorithm` are required.
-
-**Several algorithms in one experiment.** Write a list, and every algorithm is tuned and tested on the same data, with one consolidated report:
-
-```yaml
-model:
-  algorithm: [decision_tree, random_forest, gradient_boosting]
-  params:
-    random_forest: {n_estimators: 20}      # fixed values are keyed by algorithm (a tree knows nothing of n_estimators)
-tune:
-  space:
-    gradient_boosting: {max_depth: [2, 4]} # so is a custom search space; algorithms without an entry use their default
-```
-
-The report compares the algorithms (quality, flash, RAM, inference time), marks the best one, and then has each
-algorithm's section in full. The best is the smallest one within `tune.tolerance` of the best validation
-score (`tune.metric`), never chosen by the test split.
-
-**Regression.** Set `task: regression`. `features` is usually a raw window, tensorlab's SimpleWindow, and can also be a preset:
-
-```yaml
-name: motor_torque
+name: torque                          # the torque of a motor
 task: regression
 dataset: data/torque_measurement
-features: {frame_size: 128, stride_size: 0.25}     # 128 samples per window, a new window every 0.25 * 128 samples
-model:
-  algorithm: [decision_tree, random_forest, gradient_boosting]
+features: {frame_size: 128, stride_size: 0.25}
+split: annotations
+models: [decision_tree, boosting]
+tuning: false
 ```
 
-The metrics are R2, RMSE and MAE. `--compress` and `--share` are for classification only.
-
-**Forecasting.** The dataset layout is the one of regression, but any column can be the target. The model gets a window of past
-samples and gives the next `horizon` values of the target column:
-
 ```yaml
-name: motor_temperature
+name: indoor_temperature              # the next value of column 2
 task: forecasting
-dataset: data/pmsm_rotor_temp
-features: {frame_size: 10, stride_size: 0.1, downsample: 60}   # 10 samples, one every 60 samples of the file (30 s)
-channels: [0, 1, 2, 3, 4, 5]                                   # optional: the input columns, the first one is 0
-forecast: {target: 5, horizon: 10}                             # the next 10 values of column 5
-model:
-  algorithm: [decision_tree, random_forest, gradient_boosting]
+dataset: data/hvac_indoor_temp_forecast
+features: {frame_size: 5, stride_size: 0.2}
+forecast: {target: 2, horizon: 1}
+split: annotations
+models: [decision_tree, boosting]
+tuning: false
 ```
 
-- When the target is one of the inputs, the trees predict how far it moves from its newest sample and the C code adds that sample.
-- The report compares every model with repeating the newest sample ("last value"). A model that is not better has no use.
-- One tree answers all steps at once, also in gradient boosting, so a longer horizon mostly costs larger leaves.
-- With `downsample: n` the application has to pass every n-th sample too.
+## 5. Results
 
-**Search space.** Without a `tune:` block each algorithm searches its own default space. For classification: decision tree `max_depth`
-(2-8), `min_samples_leaf`; random forest also `n_estimators` (5-40); gradient boosting `max_iter` (10-60),
-`max_depth` (2-6), `learning_rate`, `min_samples_leaf`. For regression the trees go deeper and there are more of them
-(`tasks/regression.py`). To use your own:
+Every model type has its own folder, `out/<name>/<model>/`. A new run replaces it.
 
-```yaml
-tune:
-  trials: 100
-  metric: mcc            # accuracy | precision_macro | recall_macro | f1_macro | mcc | roc_auc_macro | pr_auc_macro
-  space:
-    max_depth: [3, 8]                                  # two integers: a whole number in this range
-    learning_rate: [0.05, 0.5]                         # otherwise: a number in this range
-    min_samples_leaf: {low: 1, high: 50, log: true}    # spread evenly on a log scale
-    criterion: {choice: [gini, entropy]}               # one of these
-```
+| File | Content |
+| --- | --- |
+| `report.md` | Scores on the test part, and the memory on the chip |
+| `model.json` | The trained model |
+| `firmware/` | The four C files |
 
-## Output
+Classification reports accuracy, F1 score and a confusion matrix. Regression and forecasting report the error of the model next
+to that of a simple guess (the mean, or the last value). A model that is not clearly better has learned nothing useful.
 
-Every experiment gives the same layout, with one algorithm or several. `output: {dir: out, name: <folder>}` chooses
-where: `<dir>/<name>/`; both default (`out`, the experiment name).
+With TI's compiler, the report also has:
 
-```
-out/<experiment>/
-  report.md  report.json        one report for all the algorithms
-  curves.png                    ROC and precision-recall on the test split, one row per algorithm (regression:
-                                predictions.png, predicted against true values and the errors)
-  inference_time.png            inference-time histogram, one per algorithm
-  test_vector.c                 one test vector for all the algorithms, in tensorlab's format
-  decision_tree/
-    <name>_decision_tree_model.h, .c     the model: the 2 files to add to the CCS project
-    user_input_config.h                  the settings of the SDK's feature_extract library
-    best_params.yaml                     the chosen parameters and their validation score
-  random_forest/  ...
-  gradient_boosting/  ...
-```
+| Size | Meaning |
+| --- | --- |
+| Flash | Code and tables of the model, without the SDK's feature extraction |
+| Flash for predict_live | `shared_boosting` only: added if your firmware calls `predict_live()` |
+| RAM | What `predict_live()` keeps between two calls |
+| Stack | The most that one call uses |
+| Input | The array passed to `predict()` |
 
-A run does not empty the folder: files of the same name are overwritten, and anything else there stays (for example the
-folder of an algorithm you have since removed from the list).
+The limits in `devices/am13e230x.yaml` are those of the AM13E23019. Change them for a smaller AM13E230x.
 
-The report compares the algorithms and shows both plots. Then each algorithm has its tuning table, validation and test
-metrics, per-class table, confusion matrix, memory footprint and inference time. The screen shows the progress only.
-To rebuild a model without searching again, copy `params` from its `best_params.yaml` into
-`model.params` (keyed by algorithm if several are listed) and set `tune: false`.
+## 6. Add the model to a CCS project
 
-### Any microcontroller
+| File in `firmware/` | Content |
+| --- | --- |
+| `model.h`, `model.c` | The model, with the function `predict()` |
+| `user_input_config.h` | Settings of the SDK's feature extraction |
+| `test_vector.c` | Four test inputs with their expected outputs |
 
-The two model files are plain C99 and include only `<stdint.h>`: no vendor library, no intrinsics, no FPU needed. The same files build without a
-warning for Cortex-M0+, M4, M33 and R5F, TI C28x and C29x, and the PC (built only; not run on those chips). The processor needs
-32-bit IEEE floats, which nearly every C compiler for microcontrollers has. The device only matters for the report, which gives flash and RAM as built by the
-device's own compiler. To measure for another device, copy `src/mcutrees/hw/am13e2_m33.yaml` to `hw/<name>.yaml`, fill in the memory
-sizes, the compiler and its flags (any compiler that takes GCC's options), and write `device: <name>` in the experiment. The model does not change.
+The files go into an AI example of the AM13E2x SDK. These steps were checked with SDK 26.02.00.06 and CCS 21.0.1.
 
-`user_input_config.h` is only for TI's SDK. On another device the application has to compute the same features itself; raw windows
-(`features: {frame_size: ...}`) need none.
+**Step 1: import an example.** Import `<SDK>/examples/ai/<example>/am13e230x_lp/m33_nortos/ti_arm_clang/example.projectspec`.
+Use the example of your dataset if there is one, such as `motor_fault`. Otherwise use `generic_timeseries_classification`,
+`generic_timeseries_regression` or `generic_timeseries_forecasting`. Select the **Release** configuration.
 
-**Where to put the model in memory.** This is set in the linker file of the firmware project, not in the model, and it can matter for speed:
+**Step 2: copy the four files** next to `main.c`, replacing `user_input_config.h` and `test_vector.c`.
 
-- AM13E230x: flash needs wait states above 50 MHz and its cache is off after reset; SRAM has no wait states. Run the model (code and tables)
-  from SRAM if there is room, else turn the flash cache on.
-- Cortex-R5F: put the model in the tightly coupled memory (TCM).
-- C28x: it has no 8-bit memory, so 8-bit tables take twice the space given in the report.
+**Step 3: empty `artifacts/tvmgen_default.h`.** Delete its content and keep the empty file. Otherwise some examples wait
+forever for the neural network accelerator.
 
-### Using the output in CCS
+**Step 4: change `main.c`.**
 
-Add the two model files of one algorithm to the project and call the model with the feature vector the SDK's feature
-extraction produces (floats, `<PREFIX>_N_FEATURES` of them; the prefix is `<name>_<algorithm>`):
+- Add `#include "model.h"` below the other includes.
+- Delete these two lines:
+
+  ```c
+  struct tvmgen_default_inputs  inputs  = {(void *)&App_Ai_ModelInput};
+  struct tvmgen_default_outputs outputs = {(void *)&App_Ai_ModelOutput};
+  ```
+
+- Replace `tvmgen_default_run(&inputs, &outputs);` with `predict(App_Ai_ModelInput, App_Ai_ModelOutput);`
+- For classification with your own dataset, write your class names in `App_Ai_ClassDetected`, in the order of the
+  `output[...]` list in `model.h`.
+
+**Step 5: check the output exactly.** The example accepts an error of up to 1.0, so add this below `Golden vectors matched`.
+Both numbers must be 0:
 
 ```c
-#include "<name>_random_forest_model.h"
-int32_t cls = <name>_random_forest_predict(features);     /* class index; the header lists the class names */
+int featureErrors = FE_compareModelInput(model_test_input, App_Ai_ModelInput);
+int outputErrors  = 0;
+predict(model_test_input, App_Ai_ModelOutput);
+for (int i = 0; i < FE_NN_OUT_SIZE; i++)
+{
+    outputErrors += App_Ai_ModelOutput[i] != golden_output[i];
+}
+LOG("Features more than 1 off: %d, outputs not equal: %d\n", featureErrors, outputErrors);
 ```
 
-For regression, `predict()` returns the value itself: `float y = ..._predict(features);`. For forecasting it
-fills an array, the next step first: `float y[..._HORIZON]; ..._predict(features, y);`
+**Step 6: build, run and measure.** The CCS Console shows the class detected, the cycles of the feature extraction
+(`FE cycles per iteration`) and of `predict()` (`Inference cycles per iteration`).
 
-`..._scores()` gives the raw integer scores. The model needs nothing but `<stdint.h>`. The prefixes differ, so several
-of the models can sit in one firmware project. `user_input_config.h` is the file the SDK's AI examples have under the same
-name: replace the example's with it, so the SDK feature extraction computes what the model was trained on. It is the same
-for all algorithms. Do not define `SKIP_NORMALIZE` or `OUTPUT_INT` in it (the generated one does not).
+`test_vector.c` has four sets, and set 0 is active. To use another, comment out set 0 and uncomment the other. Set 3 needs the
+most questions, so use it for worst-case cycles. For `shared_boosting` all sets cost the same.
 
-The SDK's `feature_extract.h` includes `artifacts/tvmgen_default.h`. A project made from one of the SDK's AI examples
-already has that file and can keep it (nothing in it matters for a float model); a project without it needs an empty file
-of that name.
+## 7. Use the model in your own firmware
 
-`test_vector.c` follows tensorlab: `raw_input_test` (the raw samples of the newest frame) and `model_test_input` (the
-feature row; its earlier frames are the history the SDK library starts from), then for each algorithm
-`golden_output_<algorithm>` (its integer scores) and `golden_class_<algorithm>`. There are two random samples per class,
-one set each, picked among test rows that every model classifies correctly, away from a split threshold. For regression the
-answer is `golden_value_<algorithm>` and the samples come from four ranges of the target. Set 0 is active;
-comment it out and uncomment another to try it.
+The input must have the same sampling rate, units and signal order as the training files.
 
-What was checked on the PC (not in a CCS build, not on a chip): the SDK's own `feature_extract.c` with CMSIS-DSP, built
-with gcc, was run on `raw_input_test`. Its features match `model_test_input` to about 1e-7 relative, and each model's
-scores and class match its golden values for every set. That held with one and three channels, two and four classes and
-all three algorithms. `test_vector.c` and the models compile with the TI Arm compiler. The SDK's frame-concatenation step
-calls `memcpy` on overlapping buffers; with this PC's C library that corrupted one value until it was built with
-`memmove`, so if one feature differs on the target, look there first.
+**With a preset**, pass the samples of each new frame to the SDK's feature extraction (all samples of signal 1, then of
+signal 2, and so on):
 
-Metrics: accuracy, macro precision, recall and F1, MCC, ROC AUC and PR AUC (one class against the
-rest); for regression R2, RMSE and MAE. There is no time-ordered split: recordings are independent, so there is no "later" to hold out.
+```c
+#include "feature_extract.h"
+#include "model.h"
 
-## Memory footprint and inference time
+static float samples[FE_VARIABLES * FE_FRAME_SIZE];     /* the newest frame, filled by your code */
+static float scratch[FE_FRAME_SIZE * 4];
+static float history[MODEL_INPUTS];                     /* starts at 0 */
+static float features[MODEL_INPUTS];
+static float scores[MODEL_OUTPUTS];
+static feature_extraction extraction;
 
-Both are measured on the C that was just written, so they describe the model that ships. Neither includes the SDK
-feature extraction or your application.
+void start(void)
+{
+    extraction.input_buffer   = samples;
+    extraction.output_buffer  = features;
+    extraction.scratch_buffer = scratch;
+    extraction.history_buffer = history;
+    FE_initFeatureExtract(&extraction);
+}
 
-- **Memory footprint.** The compiler of the device (`compiler:` and `size_tool:` in `hw/am13e2_m33.yaml`: the TI Arm compiler) builds the
-  model with the SDK's flags. The size tool gives flash (code + model tables) and static RAM, `-fstack-usage` gives the stack (the sum of the
-  model's frames, an upper bound). The feature vector the application passes in is listed separately. Without the
-  compiler the report gives the size of the model tables only and says so.
-- **Inference time.** The same C is built for this PC (`gcc`, `clang` or `cc`, whichever is found) and every test row
-  goes through `predict()`. A row is repeated until one timing lasts about 100 us, the whole set is timed 7 times, and
-  each row keeps its fastest time, so interruptions by the operating system drop out. The report gives min, median,
-  mean, p90, p99 and max, each also as a multiple of the median; `inference_time.png` has the histogram. The multiples
-  are the part to carry over to the device: the time scale there will differ, and the shape should be similar. That
-  is an expectation; nothing is run on the chip. The spread comes from rows following tree paths of different length and
-  repeats from run to run; with `--share` every row walks the same number of steps, so it comes out flat.
+/* Call this every time `samples` has a new frame. */
+void on_new_frame(void)
+{
+    FE_runFeatureExtract(&extraction);
+    predict(features, scores);
+}
+```
 
-## Features
+A preset that ends with `8Frame` needs 8 frames before the first answer is valid.
 
-Training computes tensorlab's features (`fe/timeseries.py`, adapted from its code: only the steps the presets use, with
-bit-identical results on every preset) with one of its presets: FFT with binning, full FFT, raw samples, or the ones of its
-example applications. The preset's steps run on every signal column, as in tensorlab: the channel count is read from the dataset, and a preset gives its features per channel (for example 128 features for one
-channel and 384 for three). The SDK library implements the same steps in C, and `user_input_config.h` carries the channel
-count (`FE_VARIABLES`).
+**With raw windows**, no feature extraction is needed: put the window into the input of `predict()`, all samples of signal 1
+first, oldest first, then signal 2, and so on.
 
-`GoogleSpeechCommands_MFCC_Default` is for speech. TensorLab computes it with torchaudio; `fe/mfcc.py` does the same calculation
-in numpy (checked on 318 recordings: at most 0.0006 apart, on values up to 340). Its `user_input_config.h` has the settings TensorLab
-writes for its audio models.
+**The output:** one score per class (the highest wins, order in `model.h`), one number for regression, or the next values for
+forecasting.
 
-## Layout
+**Faster shared boosting:** `predict_live()` keeps the scores of earlier frames and only runs the trees on the newest one.
+`model.h` explains how to call it. With a `RAW` preset its scores can differ slightly from `predict()`.
+
+## 8. Problems and solutions
+
+| Problem | What to do |
+| --- | --- |
+| `No module named ...` | Run `pip install -e .` with the same Python that runs `run.py` |
+| `missing dataset ...` | Check `dataset`, and run the command from the repository folder |
+| `too few files in ..., use within_files` | Set `split: within_files`, or add recordings |
+| `recordings too short in ...` | Use a preset or window with fewer samples |
+| `invalid data in ..., line ...` | That line has a missing, extra or non-numeric value |
+| `missing recording ...` | A file in your annotation lists does not exist |
+| `tiarmclang not found, so the model was not built` | Only a warning: the report has no memory table. See [Install](#1-install) |
+| `the model needs ... of flash, ...` | Use fewer `rounds`, a smaller `depth`, or `shared_boosting` |
+| Training takes very long | Set `tuning: false`, or use a larger `stride_size` |
+| CCS: `call to undeclared function 'predict'` | Add `#include "model.h"` to `main.c` |
+| CCS: `unused variable 'inputs'` | Delete the lines that declare `inputs` and `outputs` |
+| The program never prints a result | Empty `artifacts/tvmgen_default.h` |
+| Good test scores, bad answers on the device | Check sampling rate, units and order of the signals |
+
+## Tests
 
 ```
-run.py                   entry point
-docs/                    multiclass_compression.md: what --compress does; shared_trees.md: what --share does
-data/  experiments/  out/
-src/mcutrees/
-  config.py              read and check the YAML
-  experiment.py          run the steps above for each algorithm, write the output
-  tune.py                random search and the default spaces
-  measure.py             memory footprint (compiler of the device) and inference time (this PC, with timing.c)
-  report.py              report text and plots, comparison of algorithms
-  data.py                read and split a dataset
-  tasks/                 what differs between kinds of problems: base.py lists it, classification.py, regression.py and forecasting.py fill it in
-                         (dataset layout, target, metrics, algorithms and their search spaces, plots). A new kind of problem is
-                         one more file here
-  ir.py                  the model format between training and C; shared.py extends it for --share
-  train/                 standard.py: the scikit-learn algorithms; joint_boosting.py: boosting for forecasts; compressed_boosting.py is behind --compress,
-                         shared_boosting.py behind --share
-  fe/                    tensorlab's features: timeseries.py, mfcc.py for speech, presets.json
-  codegen/               the C layouts (compact; packed for --compress, shared for --share), templates, test_vector.py
-  hw/am13e2_m33.yaml     the device that the memory footprint is measured for
+pip install -e ".[dev]"
+pytest
 ```

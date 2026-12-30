@@ -1,0 +1,27 @@
+# The chip that the model is built for, and the compiler that builds it.
+
+name: AM13E230x
+
+# Usually nothing to change: tiarmclang is looked for in the PATH and then in these folders, and the newest version is used.
+# Add its bin folder here only if CCS is installed somewhere else.
+compiler_folders:
+  - C:/ti/ccs*/ccs/tools/compiler/ti-cgt-armllvm_*/bin
+  - D:/ti/ccs*/ccs/tools/compiler/ti-cgt-armllvm_*/bin
+  - ~/ti/ccs*/ccs/tools/compiler/ti-cgt-armllvm_*/bin
+
+# The options of the CCS projects of the SDK's AI examples, in their Release configuration.
+options:
+  - -mcpu=cortex-m33+cdecp0     # the processor, with TI's extra instructions
+  - -mthumb                     # its instruction set
+  - -mfpu=fpv5-sp-d16           # it calculates with float32 in hardware
+  - -mfloat-abi=hard            # and passes floats to functions in float registers
+  - -O3                         # fastest code, even if it is larger
+  - -ffast-math                 # float calculations may be rearranged; the trees do not depend on it
+  - -finline-functions          # copies small functions to where they are called, which saves the call
+  - -Wall
+  - -Wextra
+  - -Werror
+
+# KB, for the AM13E23019. The SDK's linker file puts constant tables in the first flash bank and data in RAM_S.
+flash: 256                      # AM13E23018: 128, AM13E23017: 64
+ram: 96                         # AM13E23018: 96,  AM13E23017: 64

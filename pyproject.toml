@@ -5,12 +5,19 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mcutrees"
 version = "0.1.0"
-description = "Tree models for microcontrollers: train, evaluate, write C"
+description = "Tree models for TI microcontrollers"
 requires-python = ">=3.10"
-dependencies = ["numpy", "scipy", "scikit-learn", "PyYAML", "jinja2", "matplotlib"]
+dependencies = ["Jinja2", "numpy", "PyYAML", "scikit-learn>=1.2,<1.11"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-mcutrees = ["codegen/*.j2", "hw/*.yaml", "fe/presets.json", "timing.c"]
+mcutrees = ["features/presets.yaml", "firmware/templates/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,0 +1,26 @@
+# Copy this file and change it for your own dataset.
+
+name: my_motor
+task: classification        # classification | regression | forecasting
+dataset: data/my_motor
+
+# Classification: a feature preset, or raw windows as shown below.
+# Regression and forecasting: raw windows only.
+features: Generic_256Input_FFTBIN_16Feature_8Frame
+# features: {frame_size: 128, stride_size: 0.25}    # step = 0.25 x 128 samples
+
+split: amongst_files        # amongst_files | within_files | annotations
+ratio: [0.6, 0.3, 0.1]      # train, validation, test
+
+# Forecasting only: predict the next 2 values of column 0.
+# forecast: {target: 0, horizon: 2}
+
+# One or more model types; each gets its own folder in out/<name>/:
+# decision_tree | boosting | compressed_boosting | shared_boosting
+models: [boosting, shared_boosting]
+
+tuning: true                # false: train each type once with the defaults
+trials: 25                  # settings tried per model type
+
+# Only with tuning: false. Write the values you want to change.
+# settings: {rounds: 50, depth: 4, leaves_per_tree: 16, learning_rate: 0.2, min_rows_per_leaf: 10}
