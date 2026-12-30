@@ -14,8 +14,7 @@ import pytest
 from mcutrees import UserError
 from mcutrees.features.timeseries import RawWindow, Table
 from mcutrees.firmware.model_code import (
-    LEFT_IS_LEAF, NEVER_RIGHT, RIGHT_IS_LEAF, make_compressed_tables, make_model_code, make_shared_tables, make_tables,
-    returns_class,
+    LEFT_IS_LEAF, NEVER_RIGHT, RIGHT_IS_LEAF, make_model_code, make_shared_tables, make_tables, returns_class,
 )
 from mcutrees.models import decision_tree
 from mcutrees.models.boosting import compressed, shared, standard
@@ -73,7 +72,7 @@ def call(function, outputs, rows):
 
 
 def call_class(function, rows):
-    """The class that a decision tree returns for every row."""
+    """The class for every row."""
     function.restype = ctypes.c_int
     return [function(row.ctypes.data_as(ctypes.c_void_p)) for row in np.ascontiguousarray(rows, np.float32)]
 
@@ -230,12 +229,15 @@ def test_shared_trees_are_filled_up():
     assert tables.base == [16]      # the tree without a question adds 5 at each of the 3 positions
 
 
-def test_equal_leaves_are_stored_once():
+def test_equal_leaves_are_one_group(tmp_path):
     leaves = np.array([[0, 0, 0], [1, 2, 3], [4, 5, 6]])
     tree = make_tree([0, -1, -1], [1.0, 0, 0], [1, -1, -1], [2, -1, -1], leaves)
-    tables = make_compressed_tables(TreeModel("compressed_boosting", "classification", (1, 8, 1), (tree,) * 9, np.int32([0, 0, 0])))
-    assert tables.patterns == [[1, 2, 3], [4, 5, 6]]
-    assert tables.leaves == [0, 1] * 9
+    trees = tree, leaf_only([1, 2, 3]), tree        # one tree without a question
+    model = TreeModel("compressed_boosting", "classification", (1, 8, 1), trees, np.int32([5, 0, 0]))
+    tables = make_tables(model)
+    assert tables.groups == [[1, 2, 3], [4, 5, 6]]
+    assert tables.leaves == [0, 1, 0, 0, 0, 1]
+    assert_same(tmp_path, model, np.arange(16, dtype=np.float32).reshape(2, 8))
 
 
 def class_tree(feature, threshold, left, right, value):
@@ -261,12 +263,12 @@ def test_threshold_text_is_the_same_float():
 def test_model_must_fit():
     with pytest.raises(UserError, match="more than 16384 inputs"):
         make_tables(TreeModel("boosting", "regression", (1, 20_000, 1), (small_tree(),), np.int32([0])))
-    with pytest.raises(UserError, match="too large"):
-        make_compressed_tables(TreeModel("compressed_boosting", "classification", (1, 9, 1), (small_tree(),) * 20_000, np.int32([0])))
 
 
 def test_header_explains_input_and_output():
-    model = TreeModel("compressed_boosting", "classification", (2, 8, 16), (leaf_only([1, 2]),), np.int32([0, 0]))
+    view = FrameView((2, 8, 16), frames=1, step=1, spacing=1, scale=np.float32([1, 1]), centre=np.int32([0, 0]),
+                     questions=np.int32([[0, -1]]))
+    model = TreeModel("shared_boosting", "classification", (2, 8, 16), (leaf_only([1, 2]),), np.int32([0, 0]), view=view)
     preset = SimpleNamespace(name="motor", features="Generic_256Input_FFTBIN_16Feature_8Frame")
     header = make_model_code(model, ("off", "on"), preset)[0]
     for text in ("#define MODEL_INPUTS   256", "#define MODEL_OUTPUTS  2", "output[1]  on", preset.features, "after 8 frames"):

@@ -1,20 +1,11 @@
 """Makes model.h and model.c: the trees as constant tables, and the function that walks them.
 
-Decision trees and boosted trees have a template for every task, in templates/decision_tree and templates/boosting:
+Every model type but shared boosting has a folder of templates, with one file per task:
 
     nodes       threshold, input and next (8 bytes)
-    leaves      the answer of a leaf, or what it adds to every sum
+    leaves      the answer of a leaf, what it adds to every sum, or its group (compressed boosting)
+    groups      what the leaves of a group add to the scores (compressed boosting)
     roots       the first node of a tree
-
-Compressed trees (templates/trees.c), one row per question, leaf or tree:
-
-    questions   threshold, input and next (8 bytes)
-    leaves      what a leaf adds to the scores, or its row in `patterns` if that is smaller
-    patterns    the different rows of scores
-    roots       the first question of a tree
-
-In both, the left answer of a question is the next row, unless it is a leaf. `next` holds what is left to know: the row of
-the first leaf below the question, or the rows to skip to the right answer if there is no leaf below it.
 
 Shared trees (templates/shared_trees.c) are filled up until all of them are equally deep. The place of the next question
 then follows from the place of the last one, and is not stored:
@@ -38,7 +29,6 @@ from ..models.tree_model import LIMIT, Tree, TreeModel
 
 LEFT_IS_LEAF, RIGHT_IS_LEAF = 1, 2      # the two lowest bits of `input`; the input number is above them
 MOST_INPUTS = 2**14
-MOST_ROWS = 2**16                       # rows are counted in 16 bits; more would not fit in the flash either
 NEVER_RIGHT = 2**15 - 1                 # no number of a shared tree is above this threshold
 
 
@@ -46,15 +36,7 @@ NEVER_RIGHT = 2**15 - 1                 # no number of a shared tree is above th
 class TreeTables:
     nodes: list[tuple[str, int, int]] = field(default_factory=list)     # threshold as C code, input and next
     leaves: list = field(default_factory=list)      # classes, or rows of numbers
-    roots: list[int] = field(default_factory=list)
-
-
-@dataclass
-class CompressedTables:
-    base: list[int]             # the scores before the first tree
-    questions: list[tuple[int, int, int]] = field(default_factory=list)
-    leaves: list = field(default_factory=list)      # rows of scores, or row numbers of `patterns`
-    patterns: list[list[int]] = field(default_factory=list)
+    groups: list = field(default_factory=list)      # rows of scores, only for compressed boosting
     roots: list[int] = field(default_factory=list)
 
 
@@ -70,7 +52,7 @@ class SharedTables:
 
 def returns_class(model: TreeModel) -> bool:
     """If predict() returns the class. All other models write their scores or values into `output`."""
-    return model.type in ("decision_tree", "boosting") and model.task == "classification"
+    return model.type != "shared_boosting" and model.task == "classification"
 
 
 def make_model_code(model: TreeModel, classes: tuple[str, ...], experiment: Experiment) -> tuple[str, str]:
@@ -78,8 +60,6 @@ def make_model_code(model: TreeModel, classes: tuple[str, ...], experiment: Expe
     preset = experiment.features if isinstance(experiment.features, str) else None
     if model.type == "shared_boosting":
         code, tables = "shared_trees.c", make_shared_tables(model)
-    elif model.type == "compressed_boosting":
-        code, tables = "trees.c", make_compressed_tables(model)
     else:
         code, tables = f"{model.type}/{model.task}.c", make_tables(model)
     content = {
@@ -99,7 +79,7 @@ def make_model_code(model: TreeModel, classes: tuple[str, ...], experiment: Expe
 
 
 def make_tables(model: TreeModel) -> TreeTables:
-    """The tables of a decision tree or of boosted trees."""
+    """The tables of all models but shared boosting."""
     _check_inputs(model)
     tables = TreeTables()
     for tree in model.trees:
@@ -110,19 +90,9 @@ def make_tables(model: TreeModel) -> TreeTables:
             tables.nodes.append((_float_text(tree.threshold[node]), number, first_leaf + after))
         values = tree.value[leaves]
         tables.leaves += (values.argmax(axis=1) if model.type == "decision_tree" and returns_class(model) else values).tolist()
-    return tables
-
-
-def make_compressed_tables(model: TreeModel) -> CompressedTables:
-    """The tables of compressed trees."""
-    _check_inputs(model)
-    tables = CompressedTables(_base_with_constant_trees(model))
-    for tree in model.trees:
-        if tree.questions:
-            _add_tree(tables, tree)
-    if max(len(tables.questions), len(tables.leaves)) > MOST_ROWS:
-        raise UserError("the model is too large for the firmware")
-    _use_patterns(tables)
+    if model.type == "compressed_boosting":
+        groups, leaves = np.unique(tables.leaves, axis=0, return_inverse=True)
+        tables.groups, tables.leaves = groups.tolist(), leaves.ravel().tolist()
     return tables
 
 
@@ -164,15 +134,6 @@ def _base_with_constant_trees(model: TreeModel) -> list[int]:
     return base.tolist()
 
 
-def _add_tree(tables: CompressedTables, tree: Tree) -> None:
-    rows, leaves = _rows(tree)
-    tables.roots.append(len(tables.questions))
-    for node, number, after in rows:
-        first_leaf = len(tables.leaves) if number % 4 else 0
-        tables.questions.append((_float_order(tree.threshold[node]), number, first_leaf + after))
-    tables.leaves += tree.value[leaves].tolist()
-
-
 def _rows(tree: Tree) -> tuple[list[tuple[int, int, int]], list[int]]:
     """The questions of a tree in the order of the C table, each with its `input` and `next`, and the leaves."""
     if not tree.questions:      # C needs at least one: it has the same leaf on both sides
@@ -203,22 +164,6 @@ def _left_first(tree: Tree) -> list[int]:
 def _float_text(value: float) -> str:
     """The shortest C number that is exactly this float."""
     return f"{np.float32(value)!s}f"
-
-
-def _float_order(value: np.float32) -> int:
-    """The same as float_order() in trees.c: whole numbers in the same order as the floats."""
-    bits = int(np.float32(value).view(np.int32))
-    return bits if bits >= 0 else bits ^ 0x7FFFFFFF
-
-
-def _use_patterns(tables: CompressedTables) -> None:
-    """Leaves often have the same scores. Store every row of scores once, if that is smaller."""
-    if not tables.leaves:
-        return
-    patterns, rows = np.unique(tables.leaves, axis=0, return_inverse=True)
-    row_size = patterns.shape[1] * (2 if _c_type(patterns) == "int16_t" else 1)
-    if len(patterns) <= 256 and len(rows) + len(patterns) * row_size < len(rows) * row_size:
-        tables.patterns, tables.leaves = patterns.tolist(), rows.ravel().tolist()
 
 
 def _depth(tree: Tree, node: int = 0) -> int:
@@ -258,12 +203,6 @@ def _silence(preset: str | None) -> float | None:
 
 # Used in the templates
 
-def _c_type(values: list) -> str:
-    """The smallest type that holds all values."""
-    low, high = np.min(values), np.max(values)
-    return "int8_t" if -128 <= low and high <= 127 else "uint8_t" if 0 <= low and high <= 255 else "int16_t"
-
-
 def _lines(items: list, per_line: int) -> str:
     """The items of a C table; lists become {1, 2, 3}."""
     cells = ["{" + ", ".join(map(str, item)) + "}" if isinstance(item, (list, tuple)) else str(item) for item in items]
@@ -296,5 +235,5 @@ TEMPLATES = jinja2.Environment(
     trim_blocks=True, lstrip_blocks=True, keep_trailing_newline=True, undefined=jinja2.StrictUndefined,
 )
 TEMPLATES.filters |= {
-    "c_type": _c_type, "lines": _lines, "floats": _floats, "four_bits": _four_bits, "power": _power, "exponents": _exponents,
+    "lines": _lines, "floats": _floats, "four_bits": _four_bits, "power": _power, "exponents": _exponents,
 }

@@ -16,7 +16,8 @@ dev = ["pytest"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-mcutrees = ["features/presets.yaml", "firmware/templates/*", "firmware/templates/decision_tree/*", "firmware/templates/boosting/*"]
+mcutrees = ["features/presets.yaml", "firmware/templates/*", "firmware/templates/decision_tree/*", "firmware/templates/boosting/*",
+            "firmware/templates/compressed_boosting/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
