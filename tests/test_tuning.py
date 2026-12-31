@@ -11,7 +11,7 @@ from mcutrees.training.tuning import DEFAULTS, RANGES, Trial, pick, run_trials
 
 
 def experiment(models, task="classification", features=RawWindow(16), **fields):
-    values = dict(split="annotations", ratio=None, forecast=None, tuning=False, trials=3, settings={}, frames_per_tree=None,
+    values = dict(split="annotations", ratio=None, forecast=None, tuning=False, trials=3, settings={}, frames_per_window=8,
                   metric="f1_macro" if task == "classification" else "rmse")
     return Experiment("motor", task, Path("data"), features, models=models, **values | fields)
 
@@ -50,7 +50,10 @@ def test_better_score_breaks_a_tie():
 
 def test_defaults_without_tuning():
     trials = run_trials(tables(), experiment(tuple(DEFAULTS)))
-    assert [(trial.model.type, trial.settings) for trial in trials] == list(DEFAULTS.items())
+    assert [trial.model.type for trial in trials] == list(DEFAULTS)
+    for trained in trials:
+        frames = {"frames_per_window": 8} if "shared" in trained.model.type else {}
+        assert trained.settings == DEFAULTS[trained.model.type] | frames
 
 
 def test_own_settings_replace_the_defaults():
@@ -71,16 +74,18 @@ def test_tuning_stays_in_the_ranges_and_is_repeatable():
     assert [tried.settings for tried in run_trials(tables(), wanted)] == [tried.settings for tried in trials]
 
 
-@pytest.mark.parametrize("shape, given, positions, step", [
-    ((2, 8, 4), None, 8, 4),        # a tree sees one frame
-    ((2, 8, 4), 3, 6, 4),           # three frames
-    ((2, 16, 1), None, 15, 1),      # raw samples: an eighth of the window, so two samples
-    ((2, 128, 1), None, 19, 6),     # 16 samples
+@pytest.mark.parametrize("shape, frames_per_window, frames, step", [
+    ((2, 4, 5), 8, 4, 5),           # the frames of a preset stay as they are
+    ((2, 128, 1), 8, 8, 16),        # raw samples
+    ((2, 128, 1), 16, 16, 8),
 ])
-def test_frames_per_tree(shape, given, positions, step):
-    wanted = experiment(("shared_boosting",), frames_per_tree=given, settings={"rounds": 2})
+@pytest.mark.parametrize("model_type", ["shared_boosting", "shared_compressed_classification"])
+def test_shared_trees_run_on_frames_that_do_not_overlap(model_type, shape, frames_per_window, frames, step):
+    wanted = experiment((model_type,), frames_per_window=frames_per_window, settings={"rounds": 2})
     model = run_trials(tables(shape=shape), wanted)[0].model
-    assert (model.positions, model.step) == (positions, step)
+    assert (model.frames, model.step) == (frames, step)
+    first = np.arange(np.prod(shape)).reshape(shape[0], frames, step)[:, 0]
+    assert all(np.isin(tree.feature[tree.feature >= 0], first).all() for tree in model.trees)
 
 
 def test_forecasts_start_from_the_newest_sample():
@@ -95,15 +100,15 @@ def test_forecasts_start_from_the_newest_sample():
     assert trained.score < 0.01
 
 
-@pytest.mark.parametrize("models, classes, shape, frames_per_tree, message", [
-    (("compressed_classification",), 2, (2, 16, 1), None, "compressed_classification needs 3 or more classes"),
-    (("shared_compressed_classification",), 2, (2, 16, 1), None, "shared_compressed_classification needs 3 or more classes"),
-    (("shared_boosting",), 3, (2, 1, 16), None, "shared_boosting needs several time steps"),
-    (("shared_boosting",), 3, (2, 16, 1), 17, "invalid frames_per_tree '17'"),
+@pytest.mark.parametrize("models, classes, shape, frames_per_window, message", [
+    (("compressed_classification",), 2, (2, 16, 1), 8, "compressed_classification needs 3 or more classes"),
+    (("shared_compressed_classification",), 2, (2, 16, 1), 8, "shared_compressed_classification needs 3 or more classes"),
+    (("shared_boosting",), 3, (2, 1, 16), 8, "shared_boosting needs a preset with several frames"),
+    (("shared_boosting",), 3, (2, 16, 1), 5, "16 samples cannot be divided into 5 frames"),
 ])
-def test_model_type_must_fit(models, classes, shape, frames_per_tree, message):
+def test_model_type_must_fit(models, classes, shape, frames_per_window, message):
     with pytest.raises(UserError) as error:
-        run_trials(tables(classes, shape), experiment(models, frames_per_tree=frames_per_tree))
+        run_trials(tables(classes, shape), experiment(models, frames_per_window=frames_per_window))
     assert str(error.value) == message
 
 

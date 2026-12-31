@@ -22,5 +22,8 @@ models: [boosting, shared_boosting]
 tuning: true                # false: train each type once with the defaults
 trials: 25                  # settings tried per model type
 
+# Only for shared models with raw windows: every window is cut into this many frames, and all trees run on each of them.
+# frames_per_window: 8
+
 # Only with tuning: false. Write the values you want to change.
 # settings: {rounds: 50, depth: 4, leaves_per_tree: 16, learning_rate: 0.2, min_rows_per_leaf: 10}

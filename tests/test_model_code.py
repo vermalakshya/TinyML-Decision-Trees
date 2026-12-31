@@ -93,8 +93,8 @@ def near_thresholds(model, features):
         for node in np.flatnonzero(tree.feature >= 0):
             threshold = tree.threshold[node]
             values = [threshold, *np.nextafter(threshold, np.float32([-np.inf, np.inf]))]
-            position = rng.integers(0, model.positions, 60)
-            rows[rng.integers(0, len(rows), 60), tree.feature[node] + position * model.step] = rng.choice(values, 60)
+            frame = rng.integers(0, model.frames, 60)
+            rows[rng.integers(0, len(rows), 60), tree.feature[node] + frame * model.step] = rng.choice(values, 60)
     extreme = rng.random(rows.shape) < 0.02
     rows[extreme] = rng.choice(EXTREMES, extreme.sum())
     return rows
@@ -144,10 +144,10 @@ def shared_table(signals, frames, values, classes=3, rows=300):
 
 
 SHARED = {
-    "one value per frame": ((2, 32, 1), {"frames_per_tree": 7}),
-    "several values per frame": ((2, 6, 5), {"frames_per_tree": 1}),
-    "many inputs": ((3, 3, 100), {"frames_per_tree": 1}),
-    "one position": ((2, 4, 3), {"frames_per_tree": 4}),
+    "raw samples": ((2, 32, 1), {"frames_per_window": 4}),
+    "one sample per frame": ((2, 32, 1), {"frames_per_window": 32}),
+    "a preset with frames": ((2, 6, 5), {}),
+    "many inputs": ((3, 3, 100), {}),
     "deep trees": ((2, 8, 3), {"depth": 7, "min_rows_per_leaf": 1}),
 }
 

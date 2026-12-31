@@ -13,7 +13,7 @@ from mcutrees.models.tree_model import TreeModel
 SHAPE = (2, 8, 3)               # signals, frames, values per frame
 SETTINGS = {
     "rounds": 15, "depth": 3, "leaves_per_tree": 8, "learning_rate": 0.3, "min_rows_per_leaf": 5,
-    "frames_per_tree": 2,
+    "frames_per_window": 4,
 }
 
 
@@ -88,14 +88,14 @@ def test_same_answers_as_scikit_learn():
         np.testing.assert_allclose(train(table, SETTINGS).predict(table.features), expected, atol=0.01)
 
 
-@pytest.mark.parametrize("train", [decision_tree.train, standard.train])
+@pytest.mark.parametrize("train", [decision_tree.train, standard.train, shared.train])
 def test_constant_target_is_always_the_answer(train):
     table = make_table("regression")
     model = train(Table(table.features, np.full(600, 21.5, np.float32), SHAPE), SETTINGS)
     assert set(model.predict(table.features).tolist()) == {21.5}
 
 
-@pytest.mark.parametrize("train", [standard.train, compressed.train, shared.train])
+@pytest.mark.parametrize("train", [standard.train, compressed.train, shared.train, shared.train_compressed])
 def test_nothing_to_learn(train):
     """Too few rows for a single question."""
     table = make_table("classification", rows=30)

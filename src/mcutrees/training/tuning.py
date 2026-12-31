@@ -96,7 +96,8 @@ def run_trials(tables: dict[str, Table], experiment: Experiment) -> list[Trial]:
     trials = []
     for model_type in experiment.models:
         for number, settings in enumerate(_all_settings(model_type, experiment), start=1):
-            model = _train(model_type, tables["train"], settings | extra[model_type], experiment)
+            settings |= extra[model_type]
+            model = _train(model_type, tables["train"], settings, experiment)
             answers = model.predict(tables["val"].features)
             trials.append(Trial(model, settings, score(experiment.metric, tables["val"].targets, answers)))
             print(f"\r{model_type:<34}{number} trained", end="", flush=True)
@@ -140,12 +141,13 @@ def _extra_settings(model_type: str, table: Table, experiment: Experiment) -> di
         return {}
 
     _, frames, values = table.shape
-    if frames == 1:
-        raise UserError(f"{model_type} needs several time steps")
-    frames_per_tree = experiment.frames_per_tree or (max(1, frames // 8) if values == 1 else 1)     # 1 value: raw samples
-    if frames_per_tree > frames:
-        raise UserError(f"invalid frames_per_tree '{frames_per_tree}'")
-    return {"frames_per_tree": frames_per_tree}
+    if values > 1:              # a preset, which has its own frames
+        if frames == 1:
+            raise UserError(f"{model_type} needs a preset with several frames")
+        return {}
+    if frames % experiment.frames_per_window:       # raw samples
+        raise UserError(f"{frames} samples cannot be divided into {experiment.frames_per_window} frames")
+    return {"frames_per_window": experiment.frames_per_window}
 
 
 def _train(model_type: str, table: Table, settings: dict, experiment: Experiment) -> TreeModel:

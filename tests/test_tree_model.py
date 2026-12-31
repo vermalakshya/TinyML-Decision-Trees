@@ -43,10 +43,10 @@ def test_answers_of_every_task():
     assert forecast.predict(features).tolist() == [[6, 8], [9, 10]]
 
 
-def test_shared_trees_run_at_every_position():
+def test_shared_trees_run_on_every_frame():
     features = np.float32([[10, 12, 11, 15], [12, 12, 10, 12]])
     shared = TreeModel("shared_boosting", "classification", (1, 4, 1), (question(1, 11.0, [0, 1], [1, 0]),),
-                       np.int32([5, 0]), positions=3, step=1)
+                       np.int32([5, 0]), frames=3, step=1)
     assert shared.scores(features).tolist() == [[7, 1], [7, 1]]     # inputs 1, 2 and 3: two of them are above 11
 
 

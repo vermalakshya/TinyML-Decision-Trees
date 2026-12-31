@@ -78,6 +78,17 @@ def test_old_c_files_do_not_stay_if_the_model_does_not_fit(run, tmp_path, capsys
     assert list((tmp_path / "out" / "pump" / "decision_tree" / "firmware").iterdir()) == []
 
 
+def test_report_shows_the_settings(run, tmp_path):
+    assert run({**REGRESSION, "models": ["shared_boosting"], "frames_per_window": 2}) == 0
+    assert """
+## Settings
+
+| rounds | depth | learning_rate | min_rows_per_leaf | frames_per_window |
+| ------ | ----- | ------------- | ----------------- | ----------------- |
+| 40     | 4     | 0.2           | 20                | 2                 |
+""" in (tmp_path / "out" / "pump" / "shared_boosting" / "report.md").read_text(encoding="utf-8")
+
+
 def test_report_shows_the_memory(run, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("mcutrees.main.verify", lambda code, model: Memory(flash=5427, ram=0, stack=40, input=16))
     assert run(REGRESSION) == 0

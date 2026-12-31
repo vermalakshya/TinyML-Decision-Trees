@@ -112,7 +112,7 @@ def group_leaves(changes: list[np.ndarray], leaves_of_rows: list[np.ndarray], ta
                  rng: np.random.Generator) -> tuple[list[np.ndarray], np.ndarray, int]:
     """Group similar leaves and fit one row of scores per group. Returns the leaves of every tree, the base and the shift.
 
-    `leaves_of_rows` holds for every tree the leaf of each row, or in shared.py the leaves of each row, one per position.
+    `leaves_of_rows` holds for every tree the leaf of each row, or in shared.py the leaves of each row, one per frame.
     """
     every_leaf = np.concatenate(changes)
     rows_in_leaf = np.concatenate([np.bincount(leaf.ravel()) for leaf in leaves_of_rows])

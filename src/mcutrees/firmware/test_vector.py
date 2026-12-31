@@ -79,8 +79,8 @@ def _deepest(model: TreeModel, tables: dict[str, Table], rng: np.random.Generato
 def _questions_asked(model: TreeModel, features: np.ndarray) -> np.ndarray:
     asked = np.zeros(len(features), np.int64)
     for tree in model.trees:
-        for position in range(model.positions):
-            asked += _depths(tree)[tree.leaves(features[:, position * model.step:])]
+        for frame in range(model.frames):
+            asked += _depths(tree)[tree.leaves(features[:, frame * model.step:])]
     return asked
 
 

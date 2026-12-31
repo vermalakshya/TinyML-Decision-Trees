@@ -115,6 +115,7 @@ def read_sets(folder):
 CASES = [
     (decision_tree.train, "classification", FFT_PRESET), (standard.train, "classification", FFT_PRESET),
     (compressed.train, "classification", WINDOW), (shared.train, "classification", FFT_PRESET),
+    (shared.train, "regression", WINDOW), (shared.train_compressed, "classification", WINDOW),
     (standard.train, "regression", WINDOW), (standard.train, "forecasting", WINDOW),
 ]
 
@@ -174,7 +175,7 @@ def test_the_first_set_needs_the_most_questions(train, share, tmp_path):
 def questions(model, row):
     """Counted one by one."""
     count = 0
-    for start in range(0, model.positions * model.step or 1, model.step or 1):
+    for start in range(0, model.frames * model.step or 1, model.step or 1):
         for tree in model.trees:
             node = 0
             while tree.feature[node] >= 0:

@@ -5,11 +5,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TREES      {{ tables.roots | length }}
-#define BASE       {{ '%-15s' | format(model.base[0]) }} /* the sum before the first tree */
-#define SCALE      {{ '%-15s' | format(scale) }} /* turns the whole numbers into the unit of the output */
-#define POSITIONS  {{ '%-15s' | format(model.positions) }} /* all trees run this often ... */
-#define STEP       {{ '%-15s' | format(model.step) }} /* ... and each time this many inputs further on */
+#define TREES    {{ tables.roots | length }}
+#define BASE     {{ '%-15s' | format(model.base[0]) }} /* the sum before the first tree */
+#define SCALE    {{ '%-15s' | format(scale) }} /* turns the whole numbers into the unit of the output */
+#define FRAMES   {{ '%-15s' | format(model.frames) }} /* all trees run on every frame of the window */
+#define STEP     {{ '%-15s' | format(model.step) }} /* inputs from one frame to the next */
 
 /*
  * One node of a tree. It goes right if its input is above the threshold, and left if not.
@@ -23,7 +23,7 @@ typedef struct {
     uint16_t next;      /* position of the first leaf of this node. Without a leaf: distance to the right node */
 } node_t;
 
-/* The input numbers are those of the first position. */
+/* The input numbers are those of the first frame. */
 static const node_t nodes[{{ tables.nodes | length }}] = {
 {% for threshold, input, next in tables.nodes %}
     {{ "%-32s" | format("{%s, %d, %d}," | format(threshold, input, next)) }} /* input[{{ input // 4 }}] */
@@ -70,9 +70,9 @@ void predict(const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS])
 {
     int32_t sum = BASE;
 
-    for (uint32_t position = 0; position < POSITIONS; position++) {
-        for (uint32_t tree = 0; tree < TREES; tree++) {
-            sum += leaves[find_leaf(&nodes[roots[tree]], &input[position * STEP])];
+    for (uint32_t tree = 0; tree < TREES; tree++) {
+        for (uint32_t frame = 0; frame < FRAMES; frame++) {
+            sum += leaves[find_leaf(&nodes[roots[tree]], &input[frame * STEP])];
         }
     }
     output[0] = (float)sum * SCALE;

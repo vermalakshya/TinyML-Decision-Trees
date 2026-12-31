@@ -76,6 +76,7 @@ def _write_model(best: Trial, tables: dict[str, Table], dataset: Dataset, experi
     """Write the results and the firmware of one model type."""
     print(f"\n{_describe_best(best)}")
     folder = write_results(best.model, tables, dataset.classes, experiment)
+    add_to_report(folder, "Settings", list(best.settings), [list(map(str, best.settings.values()))])
     print(f"{'saved':<10}{folder.as_posix()}/model.json, {folder.as_posix()}/report.md")
     write_firmware(folder / "firmware", best.model, tables, dataset, experiment)
     print(f"{'firmware':<10}{folder.as_posix()}/firmware/")

@@ -1,7 +1,7 @@
 """Makes model.h and model.c: the trees as constant tables, and the function that walks them.
 
-Each folder of templates has one file per task: decision_tree, boosting, and shared_boosting, whose trees run at several
-positions of the window. Compressed classification has its own file in both boosting folders. The tables:
+Each folder of templates has one file per task: decision_tree, boosting, and shared_boosting, whose trees run on
+every frame of the window. Compressed classification has its own file in both boosting folders. The tables:
 
     nodes       threshold, input and next (8 bytes)
     leaves      the answer of a leaf, what it adds to every sum, or its group (compressed classification)

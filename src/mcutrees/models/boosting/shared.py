@@ -1,8 +1,7 @@
-"""Shared gradient boosting: the same trees run at several positions of the window, and all their scores are added up.
+"""Shared gradient boosting: the same trees run on every frame of the window, and all their scores are added up.
 
-A tree sees `frames_per_tree` frames. All trees run at the first position, then a few frames later, and so on. So a pattern is
-found wherever it is in the window. A row reaches one leaf of a tree at every position, so the leaf scores are fitted to that
-sum.
+So a pattern is found in whichever frame it is. An FFT preset already has frames, and a window of raw samples is cut into
+`frames_per_window` of them. A row reaches one leaf of a tree in every frame, so the leaf scores are fitted to that sum.
 
 train() is the shared version of normal boosting, and train_compressed() that of compressed classification.
 """
@@ -14,32 +13,32 @@ from ...features.timeseries import Table
 from ..tree_model import SEED, TreeModel, make_tree, round_half_away, task_of, whole_number_model
 from .compressed import L2, bin_features, group_leaves, probabilities, round_scores, tree_from_bins
 
-VIEWS = 20_000                  # positions of training rows that choose the questions of one tree, drawn anew for every tree
+VIEWS = 20_000                  # frames of training rows that choose the questions of one tree, drawn anew for every tree
 
 
 class _Windows:
-    """The training rows as the trees see them: at several positions, and in bins."""
+    """The training rows as the trees see them: frame by frame, and in bins."""
 
     def __init__(self, table: Table, settings: dict, rng: np.random.Generator) -> None:
-        _, frames, values = table.shape
-        seen = settings["frames_per_tree"]
-        hop = -(-seen // 3)     # frames between two positions, so that they overlap by two thirds
-        self.positions, self.step = (frames - seen) // hop + 1, hop * values
-        self.inputs = np.arange(table.features.shape[1]).reshape(table.shape)[:, :seen].ravel()     # at the first position
-        self.edges, self.bins = _bin_frames(table.features, table.shape, rng)
+        signals, self.frames, self.step = table.shape
+        if self.step == 1:      # raw samples
+            self.frames, self.step = settings["frames_per_window"], self.frames // settings["frames_per_window"]
+        shape = signals, self.frames, self.step
+        self.inputs = np.arange(table.features.shape[1]).reshape(shape)[:, 0].ravel()       # of the first frame
+        self.edges, self.bins = _bin_frames(table.features, shape, rng)
         self.settings, self.rng = settings, rng
 
     def grow(self, gradient: np.ndarray) -> tuple:
-        """A scikit-learn tree, the leaf of every row at every position, and how often each row reaches each leaf."""
-        choices = len(gradient) * self.positions
-        rows, position = np.divmod(self.rng.choice(choices, min(choices, VIEWS), replace=False), self.positions)
+        """A scikit-learn tree, the leaf of every row in every frame, and how often each row reaches each leaf."""
+        choices = len(gradient) * self.frames
+        rows, frame = np.divmod(self.rng.choice(choices, min(choices, VIEWS), replace=False), self.frames)
         tree = DecisionTreeRegressor(
             max_depth=self.settings["depth"],
             min_samples_leaf=self.settings["min_rows_per_leaf"],
             max_features=0.5,
             random_state=int(self.rng.integers(2**31)),
-        ).fit(self.bins[rows[:, None], self.inputs + self.step * position[:, None]], -gradient[rows]).tree_
-        node = np.stack([tree.apply(self.bins[:, self.inputs + self.step * place]) for place in range(self.positions)], axis=1)
+        ).fit(self.bins[rows[:, None], self.inputs + self.step * frame[:, None]], -gradient[rows]).tree_
+        node = np.stack([tree.apply(self.bins[:, self.inputs + self.step * number]) for number in range(self.frames)], axis=1)
         leaf = np.searchsorted(np.flatnonzero(tree.children_left < 0), node)
         visits = np.stack([(leaf == number).sum(axis=1) for number in range(tree.n_leaves)], axis=1).astype(float)
         return tree, leaf, visits
@@ -71,7 +70,7 @@ def train(table: Table, settings: dict) -> TreeModel:
             scores[:, [output]] += visits @ change
             trees.append(tree_from_bins(tree, change, windows.edges, windows.inputs)
                          | {"output": output if len(base) > 1 else None})
-    return whole_number_model("shared_boosting", task, table.shape, trees, base, windows.positions, windows.step)
+    return whole_number_model("shared_boosting", task, table.shape, trees, base, windows.frames, windows.step)
 
 
 def train_compressed(table: Table, settings: dict) -> TreeModel:
@@ -81,7 +80,7 @@ def train_compressed(table: Table, settings: dict) -> TreeModel:
     is_class = np.eye(int(targets.max()) + 1, dtype=np.float32)[targets]
     scores = np.tile(np.log(is_class.mean(axis=0)), (len(targets), 1))
 
-    trees, leaves_of_rows = [], []      # (scikit-learn tree, leaf scores); the leaf of every row at every position
+    trees, leaves_of_rows = [], []      # (scikit-learn tree, leaf scores); the leaf of every row in every frame
     for _ in range(settings["rounds"]):
         gradient, curvature = _slopes(scores, is_class)
         tree, leaf, visits = windows.grow(gradient)
@@ -103,7 +102,7 @@ def train_compressed(table: Table, settings: dict) -> TreeModel:
                     for (tree, _), change in zip(trees, grouped)),
         base=round_half_away(base * 2.0**shift).astype(np.int32),
         shift=shift,
-        positions=windows.positions,
+        frames=windows.frames,
         step=windows.step,
     )
 

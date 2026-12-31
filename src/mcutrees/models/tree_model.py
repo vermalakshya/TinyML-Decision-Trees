@@ -55,13 +55,13 @@ class TreeModel:
     base: np.ndarray            # the scores before the first tree
     shift: int = 0
     newest: int | None = None   # forecasting: the feature with the newest sample
-    positions: int = 1          # shared boosting: how often all trees run ...
-    step: int = 0               # ... and how many features further on each time
+    frames: int = 1             # shared boosting: all trees run on every frame of the window ...
+    step: int = 0               # ... and this many features lie between two frames
 
     def __post_init__(self) -> None:
         most = np.abs(self.base.astype(np.int64))
         for tree in self.trees:
-            most[_scores_of(tree)] += np.abs(tree.value).max(axis=0) * self.positions
+            most[_scores_of(tree)] += np.abs(tree.value).max(axis=0) * self.frames
         if most.max() > LARGEST_SCORE:
             raise ValueError("the scores do not fit in 32 bits")
 
@@ -73,8 +73,8 @@ class TreeModel:
         """The whole-number scores of every row, [rows, scores]."""
         total = np.zeros((len(features), len(self.base)), dtype=np.int64) + self.base
         for tree in self.trees:
-            for position in range(self.positions):
-                total[:, _scores_of(tree)] += tree.value[tree.leaves(features[:, position * self.step:])]
+            for frame in range(self.frames):
+                total[:, _scores_of(tree)] += tree.value[tree.leaves(features[:, frame * self.step:])]
         return total
 
     def predict(self, features: np.ndarray) -> np.ndarray:
@@ -106,7 +106,7 @@ class TreeModel:
             base=np.array(content["base"], np.int32),
             shift=content["shift"],
             newest=content.get("newest"),
-            positions=content["positions"],
+            frames=content["frames"],
             step=content["step"],
         )
 
@@ -132,7 +132,7 @@ def make_tree(feature, threshold, left, right, value, output: int | None = None)
 
 
 def whole_number_model(model_type: str, task: str, shape: tuple[int, int, int], trees: list[dict], base: np.ndarray,
-                       positions: int = 1, step: int = 0) -> TreeModel:
+                       frames: int = 1, step: int = 0) -> TreeModel:
     """Turn leaves with fractions into whole numbers, as fine as 16-bit leaves and the largest score allow.
 
     Each of `trees` holds the arguments of make_tree.
@@ -140,12 +140,12 @@ def whole_number_model(model_type: str, task: str, shape: tuple[int, int, int], 
     leaves = [np.abs(tree["value"][np.asarray(tree["left"], np.int64) < 0]).max(axis=0) for tree in trees]
     largest_score = np.abs(base).astype(np.float64)
     for tree, largest in zip(trees, leaves):
-        largest_score[slice(None) if tree.get("output") is None else [tree["output"]]] += largest * positions
+        largest_score[slice(None) if tree.get("output") is None else [tree["output"]]] += largest * frames
     room = min(LARGEST_LEAF / max(np.max(leaves), 1e-12), (LARGEST_SCORE - 1024) / max(largest_score.max(), 1e-12))
     shift = int(np.clip(np.floor(np.log2(room)), -60, 60))
     whole = tuple(make_tree(**tree | {"value": round_half_away(tree["value"] * 2.0**shift)}) for tree in trees)
     whole_base = round_half_away(base * 2.0**shift).astype(np.int32)
-    return TreeModel(model_type, task, shape, whole, whole_base, shift, positions=positions, step=step)
+    return TreeModel(model_type, task, shape, whole, whole_base, shift, frames=frames, step=step)
 
 
 def round_half_away(values: np.ndarray) -> np.ndarray:

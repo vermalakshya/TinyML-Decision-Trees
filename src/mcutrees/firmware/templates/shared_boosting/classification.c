@@ -5,11 +5,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TREES      {{ tables.roots | length }}
-#define CLASSES    {{ outputs }}
-#define BASE       {{ '%-15s' | format('{' ~ ('0, ' if outputs == 2 else '') ~ (model.base | join(', ')) ~ '}') }} /* the score of every class before the first tree */
-#define POSITIONS  {{ '%-15s' | format(model.positions) }} /* all trees run this often ... */
-#define STEP       {{ '%-15s' | format(model.step) }} /* ... and each time this many inputs further on */
+#define TREES    {{ tables.roots | length }}
+#define CLASSES  {{ outputs }}
+#define BASE     {{ '%-15s' | format('{' ~ ('0, ' if outputs == 2 else '') ~ (model.base | join(', ')) ~ '}') }} /* the score of every class before the first tree */
+#define FRAMES   {{ '%-15s' | format(model.frames) }} /* all trees run on every frame of the window */
+#define STEP     {{ '%-15s' | format(model.step) }} /* inputs from one frame to the next */
 
 /*
  * One node of a tree. It goes right if its input is above the threshold, and left if not.
@@ -23,7 +23,7 @@ typedef struct {
     uint16_t next;      /* position of the first leaf of this node. Without a leaf: distance to the right node */
 } node_t;
 
-/* The input numbers are those of the first position. */
+/* The input numbers are those of the first frame. */
 static const node_t nodes[{{ tables.nodes | length }}] = {
 {% for threshold, input, next in tables.nodes %}
     {{ "%-32s" | format("{%s, %d, %d}," | format(threshold, input, next)) }} /* input[{{ input // 4 }}] */
@@ -76,9 +76,9 @@ int predict(const float input[MODEL_INPUTS])
 {% else %}
     /* The trees take turns: tree 0 adds to class 0, tree 1 to class 1, and so on. */
 {% endif %}
-    for (uint32_t position = 0; position < POSITIONS; position++) {
-        for (uint32_t tree = 0; tree < TREES; tree++) {
-            scores[{{ "1" if outputs == 2 else "tree % CLASSES" }}] += leaves[find_leaf(&nodes[roots[tree]], &input[position * STEP])];
+    for (uint32_t tree = 0; tree < TREES; tree++) {
+        for (uint32_t frame = 0; frame < FRAMES; frame++) {
+            scores[{{ "1" if outputs == 2 else "tree % CLASSES" }}] += leaves[find_leaf(&nodes[roots[tree]], &input[frame * STEP])];
         }
     }
 

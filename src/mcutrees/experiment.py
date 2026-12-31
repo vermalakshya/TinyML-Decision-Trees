@@ -27,7 +27,7 @@ METRICS = {                     # of each task, the default first
 }
 
 REQUIRED = ("name", "task", "dataset", "features", "models")
-OPTIONAL = ("split", "ratio", "forecast", "tuning", "trials", "settings", "frames_per_tree", "metric")
+OPTIONAL = ("split", "ratio", "forecast", "tuning", "trials", "settings", "frames_per_window", "metric")
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ class Experiment:
     tuning: bool
     trials: int                 # per model type, when tuning
     settings: dict[str, float]  # replace the defaults when not tuning
-    frames_per_tree: int | None                 # only for shared models, None for the default
+    frames_per_window: int      # shared models cut a window of raw samples into this many frames
     metric: str                 # chooses the best settings
 
 
@@ -84,7 +84,7 @@ def load_experiment(path: Path) -> Experiment:
         tuning=tuning,
         trials=trials,
         settings=_model_settings(settings.get("settings"), tuning),
-        frames_per_tree=_frames_per_tree(settings.get("frames_per_tree"), models),
+        frames_per_window=_frames_per_window(settings, models),
         metric=_choice(settings.get("metric", METRICS[task][0]), METRICS[task], "metric"),
     )
 
@@ -188,15 +188,15 @@ def _model_settings(value: object, tuning: bool) -> dict[str, float]:
     return value
 
 
-def _frames_per_tree(value: object, models: tuple[str, ...]) -> int | None:
-    """Check frames_per_tree, a setting of shared models only."""
-    if value is None:
-        return None
-    if not any("shared" in model for model in models):
-        raise UserError("frames_per_tree needs shared_boosting")
-    if not _is_whole(value, 1):
-        raise UserError(f"invalid frames_per_tree '{value}'")
-    return value
+def _frames_per_window(settings: dict, models: tuple[str, ...]) -> int:
+    """Check frames_per_window. Only shared models cut the window into frames, and an FFT preset already has frames."""
+    frames = settings.get("frames_per_window", 8)
+    if not _is_whole(frames, 2):
+        raise UserError(f"invalid frames_per_window '{frames}'")
+    raw = isinstance(settings["features"], dict) or "RAW" in settings["features"]
+    if "frames_per_window" in settings and not (raw and any("shared" in model for model in models)):
+        print("warning: frames_per_window ignored, only shared models with raw samples use it", file=sys.stderr)
+    return frames
 
 
 def _check_keys(settings: dict, required: tuple[str, ...], optional: tuple[str, ...]) -> None:

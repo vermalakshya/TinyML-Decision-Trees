@@ -33,7 +33,7 @@ def test_defaults(load):
     assert experiment.ratio == (0.6, 0.3, 0.1)
     assert experiment.forecast is None
     assert (experiment.tuning, experiment.trials, experiment.settings) == (True, 25, {})
-    assert experiment.frames_per_tree is None
+    assert experiment.frames_per_window == 8
     assert experiment.metric == "f1_macro"
 
 
@@ -71,6 +71,19 @@ def test_trials_without_tuning_warn(load, capsys):
     assert capsys.readouterr().err == "warning: trials ignored, tuning is false\n"
 
 
+@pytest.mark.parametrize("features, model, warns", [
+    ({"frame_size": 64}, "shared_boosting", False),
+    ("Generic_128Input_RAW_128Feature_1Frame", "shared_boosting", False),
+    ({"frame_size": 64}, "boosting", True),
+    (PRESET, "shared_boosting", True),      # it has its own frames
+])
+def test_frames_per_window(load, capsys, features, model, warns):
+    settings = {**CLASSIFICATION, "features": features, "models": [model], "frames_per_window": 16}
+    assert load(settings).frames_per_window == 16
+    warning = "warning: frames_per_window ignored, only shared models with raw samples use it\n"
+    assert capsys.readouterr().err == (warning if warns else "")
+
+
 @pytest.mark.parametrize("settings, message", [
     ({"name": "motor"}, "missing task"),
     ({**CLASSIFICATION, "models": None}, "missing models"),
@@ -90,8 +103,7 @@ def test_trials_without_tuning_warn(load, capsys):
     ({**CLASSIFICATION, "tuning": False, "settings": {"leaves_per_tree": 1}}, "invalid leaves_per_tree '1'"),
     ({**CLASSIFICATION, "tuning": False, "settings": {"learning_rate": 1.5}}, "invalid learning_rate '1.5'"),
     ({**CLASSIFICATION, "tuning": False, "settings": {"min_rows_per_leaf": 2.5}}, "invalid min_rows_per_leaf '2.5'"),
-    ({**CLASSIFICATION, "frames_per_tree": 0}, "invalid frames_per_tree '0'"),
-    ({**REGRESSION, "frames_per_tree": 1}, "frames_per_tree needs shared_boosting"),
+    ({**CLASSIFICATION, "frames_per_window": 1}, "invalid frames_per_window '1'"),
     ({**CLASSIFICATION, "metric": "rmse"}, "invalid metric 'rmse'"),
     ({**REGRESSION, "metric": "smape"}, "invalid metric 'smape'"),
     ({**CLASSIFICATION, "spilt": "within_files"}, "unknown setting 'spilt'"),

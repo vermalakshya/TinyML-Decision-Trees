@@ -10,7 +10,8 @@ recordings (.csv)  ->  features  ->  tree models  ->  C code  ->  your CCS proje
 ```
 
 - **Tasks:** classification, regression, forecasting
-- **Models:** decision tree, gradient boosting, and two smaller forms of boosting for classification
+- **Models:** decision tree, gradient boosting, and shared boosting, which finds a pattern anywhere in the window. Both forms
+  of boosting also have a compressed version for classification, which needs less flash
 - **Features:** the presets of the AM13 SDK, or raw samples
 
 ## Contents
@@ -52,7 +53,7 @@ from TensorLab.
    dataset: data/motor_fault_classification_dsk
    features: Generic_256Input_FFTBIN_16Feature_8Frame
    split: annotations
-   models: [boosting, shared_boosting]
+   models: [boosting, shared_compressed_classification]
    tuning: false
    ```
 
@@ -117,7 +118,7 @@ Copy `experiments/example.yaml` and change it.
 | `tuning` | `true` (default) or `false`, see [Tuning](#tuning) |
 | `trials` | Settings tried per model type when tuning, default 25 |
 | `settings` | Your own model settings, only with `tuning: false` |
-| `frames_per_tree` | Shared models only: frames a tree sees at a time, default 1. For raw windows it counts samples, default 1/8 of the window |
+| `frames_per_window` | Shared models with raw windows only: every window is cut into this many frames, default 8. More frames can give better scores, but the model runs slower |
 | `metric` | Score that chooses the best settings. Classification: `f1_macro` (default), `accuracy`. Regression: `rmse` (default), `mae`. Forecasting: `rmse` (default), `mae`, `smape` |
 
 ### Features
@@ -137,7 +138,8 @@ calculates the strength of its frequencies (FFT), sums them into 16 numbers, and
 All names are in [`presets.yaml`](src/mcutrees/features/presets.yaml). On the chip, the SDK calculates the same features.
 
 **Raw windows** (every task): `features: {frame_size: 128, stride_size: 0.25}` takes 128 samples, and starts a new window
-every 0.25 x 128 = 32 samples. For regression, the answer of a window is the mean of the last column over it.
+every 0.25 x 128 = 32 samples. The shared models cut the window into `frames_per_window` frames that do not overlap, here 8
+frames of 16 samples. For regression, the answer of a window is the mean of the last column over it.
 
 ### Models
 
@@ -146,8 +148,8 @@ every 0.25 x 128 = 32 samples. For regression, the answer of a window is the mea
 | `decision_tree` | One tree | Smallest and fastest, often less accurate |
 | `boosting` | Many small trees, each correcting the ones before | A good start for every task |
 | `compressed_classification` | One tree per round for all classes | Classification with 3 or more classes |
-| `shared_boosting` | Like `boosting`, and the same trees run at every time step | Classification or regression with several frames or raw windows |
-| `shared_compressed_classification` | Like `compressed_classification`, and the same trees run at every time step | Classification with 3 or more classes and several frames or raw windows |
+| `shared_boosting` | Like `boosting`, and the same trees run on every frame | Classification or regression with several frames or raw windows |
+| `shared_compressed_classification` | Like `compressed_classification`, and the same trees run on every frame | Classification with 3 or more classes and several frames or raw windows |
 
 List several to compare them. Each gets its own folder.
 
@@ -197,7 +199,7 @@ Every model type has its own folder, `out/<name>/<model>/`. A new run replaces i
 
 | File | Content |
 | --- | --- |
-| `report.md` | Scores on the test part, and the memory on the chip |
+| `report.md` | Scores on the test part, the settings of the model, and the memory on the chip |
 | `model.json` | The trained model |
 | `firmware/` | The four C files |
 
@@ -255,7 +257,8 @@ forever for the neural network accelerator.
   variable `possibleClass`. Keep the line with `Class detected`.
 
 **Step 5: check the output exactly.** The example accepts an error of up to 1.0. For classification, add this above the
-line with `Class detected`. Both numbers must be 0:
+line with `Class detected`. Do not skip it: without it, the build stops with `unused variable 'error'`. Both numbers must
+be 0:
 
 ```c
 int featureErrors = FE_compareModelInput(model_test_input, App_Ai_ModelInput);
@@ -342,6 +345,7 @@ regression, `output` gets one number, and for forecasting the next values.
 | Training takes very long | Set `tuning: false`, or use a larger `stride_size` |
 | CCS: `call to undeclared function 'predict'` | Add `#include "model.h"` to `main.c` |
 | CCS: `unused variable 'inputs'` | Delete the lines that declare `inputs` and `outputs` |
+| CCS: `unused variable 'error'` | Add the lines of step 5 to `main.c` |
 | The program never prints a result | Empty `artifacts/tvmgen_default.h` |
 | Good test scores, bad answers on the device | Check sampling rate, units and order of the signals |
 
