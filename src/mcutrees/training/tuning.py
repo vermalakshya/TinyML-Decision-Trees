@@ -17,15 +17,19 @@ from .evaluation import HIGHER_IS_BETTER, score
 TRAINERS = {
     "decision_tree": decision_tree.train,
     "boosting": standard.train,
-    "compressed_boosting": compressed.train,
+    "compressed_classification": compressed.train,
     "shared_boosting": shared.train,
+    "shared_compressed_classification": shared.train_compressed,
 }
 
 DEFAULTS = {
     "decision_tree": {"depth": 8, "min_rows_per_leaf": 5},
     "boosting": {"rounds": 40, "depth": 4, "leaves_per_tree": 16, "learning_rate": 0.2, "min_rows_per_leaf": 5},
-    "compressed_boosting": {"rounds": 60, "depth": 5, "leaves_per_tree": 16, "learning_rate": 0.3, "min_rows_per_leaf": 5},
+    "compressed_classification": {
+        "rounds": 60, "depth": 5, "leaves_per_tree": 16, "learning_rate": 0.3, "min_rows_per_leaf": 5,
+    },
     "shared_boosting": {"rounds": 40, "depth": 4, "learning_rate": 0.2, "min_rows_per_leaf": 20},
+    "shared_compressed_classification": {"rounds": 40, "depth": 4, "learning_rate": 0.2, "min_rows_per_leaf": 20},
 }
 
 
@@ -52,7 +56,7 @@ RANGES = {
         "learning_rate": Range(0.05, 0.5, log=True),
         "min_rows_per_leaf": Range(1, 50, log=True),
     },
-    "compressed_boosting": {
+    "compressed_classification": {
         "rounds": Range(5, 100),
         "depth": Range(2, 6),
         "leaves_per_tree": Range(4, 31, log=True),
@@ -60,6 +64,12 @@ RANGES = {
         "min_rows_per_leaf": Range(1, 50, log=True),
     },
     "shared_boosting": {
+        "rounds": Range(5, 60),
+        "depth": Range(2, 5),
+        "learning_rate": Range(0.1, 0.5, log=True),
+        "min_rows_per_leaf": Range(5, 200, log=True),
+    },
+    "shared_compressed_classification": {
         "rounds": Range(5, 100),
         "depth": Range(2, 5),
         "learning_rate": Range(0.1, 0.5, log=True),
@@ -69,6 +79,7 @@ RANGES = {
 VALUE_RANGES = {                # these replace the ones above for regression and forecasting
     "decision_tree": {"depth": Range(3, 12)},
     "boosting": {"rounds": Range(20, 150)},
+    "shared_boosting": {"rounds": Range(20, 150)},
 }
 
 
@@ -88,7 +99,7 @@ def run_trials(tables: dict[str, Table], experiment: Experiment) -> list[Trial]:
             model = _train(model_type, tables["train"], settings | extra[model_type], experiment)
             answers = model.predict(tables["val"].features)
             trials.append(Trial(model, settings, score(experiment.metric, tables["val"].targets, answers)))
-            print(f"\r{model_type:<21}{number} trained", end="", flush=True)
+            print(f"\r{model_type:<34}{number} trained", end="", flush=True)
         best = _best([trial.score for trial in trials if trial.model.type == model_type], experiment.metric)
         print(f", best validation {experiment.metric} {best:.4g}")
     return trials
@@ -123,20 +134,18 @@ def _all_settings(model_type: str, experiment: Experiment) -> list[dict]:
 
 def _extra_settings(model_type: str, table: Table, experiment: Experiment) -> dict:
     """Check that the model type fits the rows, and add what the tuning does not change."""
-    if model_type == "compressed_boosting" and table.targets.max() < 2:
-        raise UserError("compressed_boosting needs 3 or more classes")
-    if model_type != "shared_boosting":
+    if "compressed" in model_type and table.targets.max() < 2:
+        raise UserError(f"{model_type} needs 3 or more classes")
+    if "shared" not in model_type:
         return {}
 
     _, frames, values = table.shape
     if frames == 1:
-        raise UserError("shared_boosting needs several time steps")
-    raw_samples = values == 1
-    differences_only = raw_samples and isinstance(experiment.features, str)     # RAW presets subtract the mean
-    frames_per_tree = experiment.frames_per_tree or (max(1, frames // 8) if raw_samples else 1)
-    if frames_per_tree > frames or (differences_only and frames_per_tree == 1):
+        raise UserError(f"{model_type} needs several time steps")
+    frames_per_tree = experiment.frames_per_tree or (max(1, frames // 8) if values == 1 else 1)     # 1 value: raw samples
+    if frames_per_tree > frames:
         raise UserError(f"invalid frames_per_tree '{frames_per_tree}'")
-    return {"frames_per_tree": frames_per_tree, "differences_only": differences_only}
+    return {"frames_per_tree": frames_per_tree}
 
 
 def _train(model_type: str, table: Table, settings: dict, experiment: Experiment) -> TreeModel:

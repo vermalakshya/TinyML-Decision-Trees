@@ -37,7 +37,7 @@ static const uint16_t roots[TREES] = {
 {{ tables.roots | lines(16) }}};
 
 /* Walks down a tree from its first node and returns the position of the leaf where it ends. */
-static int32_t find_leaf(const node_t *node, const float input[MODEL_INPUTS])
+static int32_t find_leaf(const node_t *node, const float *input)
 {
     int32_t leaf = -1;      /* not found yet */
 

@@ -71,17 +71,16 @@ def test_tuning_stays_in_the_ranges_and_is_repeatable():
     assert [tried.settings for tried in run_trials(tables(), wanted)] == [tried.settings for tried in trials]
 
 
-@pytest.mark.parametrize("features, shape, given, frames, differences_only", [
-    ("Generic_32Input_FFTBIN_4Feature_8Frame", (2, 8, 4), None, 1, False),
-    ("Generic_32Input_FFTBIN_4Feature_8Frame", (2, 8, 4), 3, 3, False),
-    (RawWindow(16), (2, 16, 1), None, 2, False),
-    ("Generic_128Input_RAW_128Feature_1Frame", (2, 128, 1), None, 16, True),
+@pytest.mark.parametrize("shape, given, positions, step", [
+    ((2, 8, 4), None, 8, 4),        # a tree sees one frame
+    ((2, 8, 4), 3, 6, 4),           # three frames
+    ((2, 16, 1), None, 15, 1),      # raw samples: an eighth of the window, so two samples
+    ((2, 128, 1), None, 19, 6),     # 16 samples
 ])
-def test_frames_per_tree(features, shape, given, frames, differences_only):
-    wanted = experiment(("shared_boosting",), features=features, frames_per_tree=given, settings={"rounds": 2})
-    view = run_trials(tables(shape=shape), wanted)[0].model.view
-    assert view.frames == frames
-    assert bool((view.questions[:, 1] >= 0).all()) == differences_only
+def test_frames_per_tree(shape, given, positions, step):
+    wanted = experiment(("shared_boosting",), frames_per_tree=given, settings={"rounds": 2})
+    model = run_trials(tables(shape=shape), wanted)[0].model
+    assert (model.positions, model.step) == (positions, step)
 
 
 def test_forecasts_start_from_the_newest_sample():
@@ -97,7 +96,8 @@ def test_forecasts_start_from_the_newest_sample():
 
 
 @pytest.mark.parametrize("models, classes, shape, frames_per_tree, message", [
-    (("compressed_boosting",), 2, (2, 16, 1), None, "compressed_boosting needs 3 or more classes"),
+    (("compressed_classification",), 2, (2, 16, 1), None, "compressed_classification needs 3 or more classes"),
+    (("shared_compressed_classification",), 2, (2, 16, 1), None, "shared_compressed_classification needs 3 or more classes"),
     (("shared_boosting",), 3, (2, 1, 16), None, "shared_boosting needs several time steps"),
     (("shared_boosting",), 3, (2, 16, 1), 17, "invalid frames_per_tree '17'"),
 ])

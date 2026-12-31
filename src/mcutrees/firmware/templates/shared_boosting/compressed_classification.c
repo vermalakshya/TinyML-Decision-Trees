@@ -5,9 +5,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define TREES    {{ tables.roots | length }}
-#define CLASSES  {{ outputs }}
-#define BASE     {{ '%-15s' | format('{' ~ (model.base | join(', ')) ~ '}') }} /* the score of every class before the first tree */
+#define TREES      {{ tables.roots | length }}
+#define CLASSES    {{ outputs }}
+#define BASE       {{ '%-15s' | format('{' ~ (model.base | join(', ')) ~ '}') }} /* the score of every class before the first tree */
+#define POSITIONS  {{ '%-15s' | format(model.positions) }} /* all trees run this often ... */
+#define STEP       {{ '%-15s' | format(model.step) }} /* ... and each time this many inputs further on */
 
 /*
  * One node of a tree. It goes right if its input is above the threshold, and left if not.
@@ -21,6 +23,7 @@ typedef struct {
     uint16_t next;      /* position of the first leaf of this node. Without a leaf: distance to the right node */
 } node_t;
 
+/* The input numbers are those of the first position. */
 static const node_t nodes[{{ tables.nodes | length }}] = {
 {% for threshold, input, next in tables.nodes %}
     {{ "%-32s" | format("{%s, %d, %d}," | format(threshold, input, next)) }} /* input[{{ input // 4 }}] */
@@ -40,7 +43,7 @@ static const uint16_t roots[TREES] = {
 {{ tables.roots | lines(16) }}};
 
 /* Walks down a tree from its first node and returns the position of the leaf where it ends. */
-static int32_t find_leaf(const node_t *node, const float input[MODEL_INPUTS])
+static int32_t find_leaf(const node_t *node, const float *input)
 {
     int32_t leaf = -1;      /* not found yet */
 
@@ -72,11 +75,13 @@ int predict(const float input[MODEL_INPUTS])
     int32_t scores[CLASSES] = BASE;
     uint32_t best = 0;
 
-    for (uint32_t tree = 0; tree < TREES; tree++) {
-        const int8_t *group = groups[leaves[find_leaf(&nodes[roots[tree]], input)]];
+    for (uint32_t position = 0; position < POSITIONS; position++) {
+        for (uint32_t tree = 0; tree < TREES; tree++) {
+            const int8_t *group = groups[leaves[find_leaf(&nodes[roots[tree]], &input[position * STEP])]];
 
-        for (uint32_t i = 0; i < CLASSES; i++) {
-            scores[i] += group[i];
+            for (uint32_t i = 0; i < CLASSES; i++) {
+                scores[i] += group[i];
+            }
         }
     }
 

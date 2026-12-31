@@ -13,8 +13,13 @@ from .features.timeseries import PRESETS, Forecast, RawWindow
 
 SPLITS = ("amongst_files", "within_files", "annotations")
 DEFAULT_RATIO = (0.6, 0.3, 0.1)
-MODELS = ("decision_tree", "boosting", "compressed_boosting", "shared_boosting")
-CLASSIFICATION_ONLY = ("compressed_boosting", "shared_boosting")
+MODELS = {                      # and the tasks they can do
+    "decision_tree": ("classification", "regression", "forecasting"),
+    "boosting": ("classification", "regression", "forecasting"),
+    "compressed_classification": ("classification",),
+    "shared_boosting": ("classification", "regression"),
+    "shared_compressed_classification": ("classification",),
+}
 METRICS = {                     # of each task, the default first
     "classification": ("f1_macro", "accuracy"),
     "regression": ("rmse", "mae"),
@@ -38,7 +43,7 @@ class Experiment:
     tuning: bool
     trials: int                 # per model type, when tuning
     settings: dict[str, float]  # replace the defaults when not tuning
-    frames_per_tree: int | None                 # only for shared_boosting, None for the default
+    frames_per_tree: int | None                 # only for shared models, None for the default
     metric: str                 # chooses the best settings
 
 
@@ -78,7 +83,7 @@ def load_experiment(path: Path) -> Experiment:
         models=models,
         tuning=tuning,
         trials=trials,
-        settings=_model_settings(settings.get("settings"), tuning, models),
+        settings=_model_settings(settings.get("settings"), tuning),
         frames_per_tree=_frames_per_tree(settings.get("frames_per_tree"), models),
         metric=_choice(settings.get("metric", METRICS[task][0]), METRICS[task], "metric"),
     )
@@ -156,12 +161,12 @@ def _models(value: object, task: str) -> tuple[str, ...]:
             raise UserError(f"unknown model '{model}'")
         if model in value[:number]:
             raise UserError(f"{model} is listed twice")
-        if model in CLASSIFICATION_ONLY and task != "classification":
-            raise UserError(f"{model} needs task: classification")
+        if task not in MODELS[model]:
+            raise UserError(f"{model} needs task: {' or '.join(MODELS[model])}")
     return tuple(value)
 
 
-def _model_settings(value: object, tuning: bool, models: tuple[str, ...]) -> dict[str, float]:
+def _model_settings(value: object, tuning: bool) -> dict[str, float]:
     """Check your own model settings, used without tuning."""
     if value is None:
         return {}
@@ -169,10 +174,9 @@ def _model_settings(value: object, tuning: bool, models: tuple[str, ...]) -> dic
         raise UserError("settings needs tuning: false")
     if not isinstance(value, dict):
         raise UserError(f"invalid settings '{value}'")
-    deepest = 8 if "shared_boosting" in models else math.inf    # shared trees ask `depth` questions on every path
     valid = {
         "rounds": lambda v: _is_whole(v, 1),
-        "depth": lambda v: _is_whole(v, 1) and v <= deepest,
+        "depth": lambda v: _is_whole(v, 1),
         "leaves_per_tree": lambda v: _is_whole(v, 2),
         "learning_rate": lambda v: _is_number(v) and 0 < v <= 1,
         "min_rows_per_leaf": lambda v: _is_whole(v, 1),
@@ -185,10 +189,10 @@ def _model_settings(value: object, tuning: bool, models: tuple[str, ...]) -> dic
 
 
 def _frames_per_tree(value: object, models: tuple[str, ...]) -> int | None:
-    """Check frames_per_tree, a setting of shared_boosting only."""
+    """Check frames_per_tree, a setting of shared models only."""
     if value is None:
         return None
-    if "shared_boosting" not in models:
+    if not any("shared" in model for model in models):
         raise UserError("frames_per_tree needs shared_boosting")
     if not _is_whole(value, 1):
         raise UserError(f"invalid frames_per_tree '{value}'")

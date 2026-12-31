@@ -13,7 +13,7 @@ from mcutrees.models.tree_model import TreeModel
 SHAPE = (2, 8, 3)               # signals, frames, values per frame
 SETTINGS = {
     "rounds": 15, "depth": 3, "leaves_per_tree": 8, "learning_rate": 0.3, "min_rows_per_leaf": 5,
-    "frames_per_tree": 2, "differences_only": False,
+    "frames_per_tree": 2,
 }
 
 
@@ -32,7 +32,8 @@ def make_table(task, classes=3, rows=600):
 TRAINERS = [
     (decision_tree.train, "classification"), (decision_tree.train, "regression"), (decision_tree.train, "forecasting"),
     (standard.train, "classification"), (standard.train, "regression"), (standard.train, "forecasting"),
-    (compressed.train, "classification"), (shared.train, "classification"),
+    (compressed.train, "classification"), (shared.train_compressed, "classification"),
+    (shared.train, "classification"), (shared.train, "regression"),
 ]
 
 
@@ -47,7 +48,7 @@ def test_saved_model_answers_the_same(train, task, tmp_path):
     assert (loaded.type, loaded.task, loaded.questions) == (model.type, task, model.questions)
 
 
-@pytest.mark.parametrize("train", [standard.train, compressed.train, shared.train])
+@pytest.mark.parametrize("train", [standard.train, compressed.train, shared.train, shared.train_compressed])
 def test_boosting_learns_the_classes(train):
     table = make_table("classification")
     assert np.mean(train(table, SETTINGS).predict(table.features) == table.targets) > 0.9
@@ -100,16 +101,3 @@ def test_nothing_to_learn(train):
     table = make_table("classification", rows=30)
     settings = {**SETTINGS, "min_rows_per_leaf": 10_000}
     assert train(table, settings).questions == 0
-
-
-def test_differences_ignore_the_mean_of_the_window():
-    rng = np.random.default_rng(3)
-    label = np.arange(300) % 3
-    samples = rng.normal(size=(300, 2, 32)).cumsum(axis=2) * (1 + label)[:, None, None]
-    table = Table(samples.reshape(300, -1).astype(np.float32), label, (2, 32, 1))
-    model = shared.train(table, {**SETTINGS, "frames_per_tree": 8, "differences_only": True})
-    moved = samples + rng.normal(size=(300, 2, 1))
-    number, other = model.view.questions.T
-    assert np.array_equal(number // 8, other // 8) and np.all(number != other)      # two samples of one signal
-    change = model.view.numbers(moved.reshape(300, -1).astype(np.float32)) - model.view.numbers(table.features)
-    assert np.abs(change).max() <= 2        # only the rounding to whole numbers

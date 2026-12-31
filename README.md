@@ -117,7 +117,7 @@ Copy `experiments/example.yaml` and change it.
 | `tuning` | `true` (default) or `false`, see [Tuning](#tuning) |
 | `trials` | Settings tried per model type when tuning, default 25 |
 | `settings` | Your own model settings, only with `tuning: false` |
-| `frames_per_tree` | `shared_boosting` only: frames a tree sees at a time, default 1. For raw windows it counts samples, default 1/8 of the window |
+| `frames_per_tree` | Shared models only: frames a tree sees at a time, default 1. For raw windows it counts samples, default 1/8 of the window |
 | `metric` | Score that chooses the best settings. Classification: `f1_macro` (default), `accuracy`. Regression: `rmse` (default), `mae`. Forecasting: `rmse` (default), `mae`, `smape` |
 
 ### Features
@@ -145,8 +145,9 @@ every 0.25 x 128 = 32 samples. For regression, the answer of a window is the mea
 | --- | --- | --- |
 | `decision_tree` | One tree | Smallest and fastest, often less accurate |
 | `boosting` | Many small trees, each correcting the ones before | A good start for every task |
-| `compressed_boosting` | One tree per round for all classes | Classification with 3 or more classes |
-| `shared_boosting` | Like compressed, and the same trees run at every time step | Classification with several frames or raw windows |
+| `compressed_classification` | One tree per round for all classes | Classification with 3 or more classes |
+| `shared_boosting` | Like `boosting`, and the same trees run at every time step | Classification or regression with several frames or raw windows |
+| `shared_compressed_classification` | Like `compressed_classification`, and the same trees run at every time step | Classification with 3 or more classes and several frames or raw windows |
 
 List several to compare them. Each gets its own folder.
 
@@ -157,7 +158,7 @@ well as the best one (within 0.003, or 2% for errors), the smallest is kept. Sta
 
 With `tuning: false`, these defaults are used. Change them with `settings`, such as `settings: {rounds: 50, depth: 5}`:
 
-| Setting | `decision_tree` | `boosting` | `compressed_boosting` | `shared_boosting` |
+| Setting | `decision_tree` | `boosting` | `compressed_classification` | `shared_boosting`, `shared_compressed_classification` |
 | --- | --- | --- | --- | --- |
 | `rounds` | | 40 | 60 | 40 |
 | `depth` | 8 | 4 | 5 | 4 |
@@ -247,14 +248,14 @@ forever for the neural network accelerator.
 - For classification with your own dataset, write your class names in `App_Ai_ClassDetected`, in the order of the list in
   `model.h`.
 
-**Classification with every model but `shared_boosting`** is simpler, because `predict()` returns the number of the class:
+**Classification** is simpler, because `predict()` returns the number of the class:
 
 - Replace `tvmgen_default_run(&inputs, &outputs);` with `classDetected = predict(App_Ai_ModelInput);`
 - Delete the lines from `// Compare the output of the model` to the end of the `for` loop that finds the class, and the
   variable `possibleClass`. Keep the line with `Class detected`.
 
-**Step 5: check the output exactly.** The example accepts an error of up to 1.0. For classification with every model but
-`shared_boosting`, add this above the line with `Class detected`. Both numbers must be 0:
+**Step 5: check the output exactly.** The example accepts an error of up to 1.0. For classification, add this above the
+line with `Class detected`. Both numbers must be 0:
 
 ```c
 int featureErrors = FE_compareModelInput(model_test_input, App_Ai_ModelInput);
@@ -279,7 +280,7 @@ LOG("Features more than 1 off: %d, outputs not equal: %d\n", featureErrors, outp
 (`FE cycles per iteration`) and of `predict()` (`Inference cycles per iteration`).
 
 `test_vector.c` has four sets, and set 0 is active. To use another, comment out set 0 and uncomment the other. Set 0 needs the
-most questions, so use it for worst-case cycles. For `shared_boosting` all sets cost the same.
+most questions, so use it for worst-case cycles.
 
 ## 7. Use the model in your own firmware
 
@@ -316,16 +317,15 @@ void on_new_frame(void)
 }
 ```
 
-For classification with every model but `shared_boosting`, leave out `output` and use `int number = predict(features);`
+For classification, leave out `output` and use `int number = predict(features);`
 
 A preset that ends with `8Frame` needs 8 frames before the first answer is valid.
 
 **With raw windows**, no feature extraction is needed: put the window into the input of `predict()`, all samples of signal 1
 first, oldest first, then signal 2, and so on.
 
-**The output:** for classification, `predict()` returns the number of the class, see the list in `model.h`. Only
-`shared_boosting` writes one score per class into `output` instead, and the highest wins. For regression, `output` gets one
-number, and for forecasting the next values.
+**The output:** for classification, `predict()` returns the number of the class, see the list in `model.h`. For
+regression, `output` gets one number, and for forecasting the next values.
 
 ## 8. Problems and solutions
 
@@ -338,7 +338,7 @@ number, and for forecasting the next values.
 | `invalid data in ..., line ...` | That line has a missing, extra or non-numeric value |
 | `missing recording ...` | A file in your annotation lists does not exist |
 | `tiarmclang not found, so the model was not built` | Only a warning: the report has no memory table. See [Install](#1-install) |
-| `the model needs ... of flash, ...` | Use fewer `rounds`, a smaller `depth`, or `shared_boosting` |
+| `the model needs ... of flash, ...` | Use fewer `rounds`, a smaller `depth`, or a compressed model type |
 | Training takes very long | Set `tuning: false`, or use a larger `stride_size` |
 | CCS: `call to undeclared function 'predict'` | Add `#include "model.h"` to `main.c` |
 | CCS: `unused variable 'inputs'` | Delete the lines that declare `inputs` and `outputs` |

@@ -15,7 +15,7 @@ from test_model_code import MODELS, write
 from test_training import SETTINGS, make_table
 
 FOLDERS = yaml.safe_load(DEVICE.read_text(encoding="utf-8"))["compiler_folders"]
-MODEL = SimpleNamespace(shape=(3, 8, 16), base=[0], view=None)
+MODEL = SimpleNamespace(shape=(3, 8, 16), base=[0])
 
 
 @pytest.fixture

@@ -9,7 +9,7 @@
 #define NEWEST   {{ '%-15s' | format(model.newest) }} /* the input with the newest value */
 
 /*
- * One node of the tree. It goes right if its input is above the threshold, and left if not.
+ * One node of a tree. It goes right if its input is above the threshold, and left if not.
  *
  * The nodes are in preorder: a node, all nodes on its left, then all nodes on its right. So the left node is always the next
  * one in the table. Leaves are not nodes, they have their own table.
@@ -30,10 +30,9 @@ static const node_t nodes[{{ tables.nodes | length }}] = {
 static const int16_t leaves[{{ tables.leaves | length }}][MODEL_OUTPUTS] = {
 {{ tables.leaves | lines(1) }}};
 
-/* Walks down the tree and returns the position of the leaf where it ends. */
-static int32_t find_leaf(const float input[MODEL_INPUTS])
+/* Walks down a tree from its first node and returns the position of the leaf where it ends. */
+static int32_t find_leaf(const node_t *node, const float *input)
 {
-    const node_t *node = nodes;
     int32_t leaf = -1;      /* not found yet */
 
     while (leaf < 0) {
@@ -61,7 +60,7 @@ static int32_t find_leaf(const float input[MODEL_INPUTS])
 
 void predict(const float input[MODEL_INPUTS], float output[MODEL_OUTPUTS])
 {
-    const int16_t *leaf = leaves[find_leaf(input)];
+    const int16_t *leaf = leaves[find_leaf(nodes, input)];
 
     for (uint32_t i = 0; i < MODEL_OUTPUTS; i++) {
         output[i] = input[NEWEST] + (float)leaf[i] * SCALE;

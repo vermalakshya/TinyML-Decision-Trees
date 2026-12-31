@@ -10,7 +10,6 @@ import pytest
 from mcutrees.features.timeseries import PRESETS, Forecast, RawWindow, build_tables
 from mcutrees.firmware import FILES, write_firmware
 from mcutrees.firmware.feature_config import make_feature_config
-from mcutrees.firmware.model_code import returns_class
 from mcutrees.models import decision_tree
 from mcutrees.models.boosting import compressed, shared, standard
 from mcutrees.models.tree_model import TreeModel, make_tree
@@ -126,7 +125,7 @@ def test_golden_output_is_what_the_c_code_gives(train, task, features, tmp_path)
     code, sets = build_file(tmp_path), read_sets(tmp_path)
     assert len(sets) == 4
     for given in sets:
-        if returns_class(model):
+        if task == "classification":
             assert call_class(code.predict, [given.model_test_input]) == given.golden_output.tolist()
             continue
         output = call(code.predict, len(given.golden_output), [given.model_test_input])
@@ -163,7 +162,7 @@ def test_the_last_three_sets_are_different_classes_of_the_test_split(tmp_path):
     assert sorted(tables["test"].targets[[given.row for given in sets]]) == [0, 1, 2]
 
 
-@pytest.mark.parametrize("train, share", [(decision_tree.train, 0.6), (standard.train, 0.1)])
+@pytest.mark.parametrize("train, share", [(decision_tree.train, 0.6), (standard.train, 0.1), (shared.train, 0.5)])
 def test_the_first_set_needs_the_most_questions(train, share, tmp_path):
     model, tables = write(tmp_path, train, "classification", FFT_PRESET)
     first = read_sets(tmp_path)[0]
@@ -175,19 +174,13 @@ def test_the_first_set_needs_the_most_questions(train, share, tmp_path):
 def questions(model, row):
     """Counted one by one."""
     count = 0
-    for tree in model.trees:
-        node = 0
-        while tree.feature[node] >= 0:
-            node = (tree.right if row[tree.feature[node]] > tree.threshold[node] else tree.left)[node]
-            count += 1
+    for start in range(0, model.positions * model.step or 1, model.step or 1):
+        for tree in model.trees:
+            node = 0
+            while tree.feature[node] >= 0:
+                node = (tree.right if row[start + tree.feature[node]] > tree.threshold[node] else tree.left)[node]
+                count += 1
     return count
-
-
-def test_shared_trees_get_four_different_test_rows(tmp_path):
-    write(tmp_path, shared.train, "classification", FFT_PRESET)
-    sets = read_sets(tmp_path)
-    assert {given.split for given in sets} == {"test"} and len({given.row for given in sets}) == 4
-    assert "most questions" not in (tmp_path / "test_vector.c").read_text(encoding="utf-8")
 
 
 def test_rows_close_to_a_threshold_are_not_used(tmp_path):

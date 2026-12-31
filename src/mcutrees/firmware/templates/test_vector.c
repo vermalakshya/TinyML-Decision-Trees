@@ -9,12 +9,8 @@
  *                   With the features calculated on the chip, it can differ slightly if one is very close to a threshold.
 {% endif %}
  *
-{% if same_questions %}
- * All sets are random test rows. Every row needs the same number of questions, so any of them shows the worst-case CPU cycles.
-{% else %}
  * Set 0 needs the most questions of all rows of the dataset: use it for the worst-case CPU cycles. Sets 1 to 3 are random
  * test rows.
-{% endif %}
  */
 
 // //////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -26,7 +22,7 @@
 {% if not loop.first %}
 /*
 {% endif %}
-// SET {{ loop.index0 }}{{ ", the most questions" if loop.first and not same_questions }}: {{ set.recording }}
+// SET {{ loop.index0 }}{{ ", the most questions" if loop.first }}: {{ set.recording }}
 {% for title, array, values in [
     ("ADC Data", "raw_input_test", set.raw),
     ("Extracted Features", "model_test_input", set.features),

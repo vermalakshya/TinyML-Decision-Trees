@@ -16,7 +16,7 @@ ratio: [0.6, 0.3, 0.1]      # train, validation, test
 # forecast: {target: 0, horizon: 2}
 
 # One or more model types; each gets its own folder in out/<name>/:
-# decision_tree | boosting | compressed_boosting | shared_boosting
+# decision_tree | boosting | compressed_classification | shared_boosting | shared_compressed_classification
 models: [boosting, shared_boosting]
 
 tuning: true                # false: train each type once with the defaults

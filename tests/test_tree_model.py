@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from mcutrees.models.tree_model import FrameView, Tree, TreeModel, make_tree
+from mcutrees.models.tree_model import Tree, TreeModel, make_tree
 
 NONE = -1
 
@@ -44,13 +44,10 @@ def test_answers_of_every_task():
 
 
 def test_shared_trees_run_at_every_position():
-    view = FrameView((1, 4, 1), frames=2, step=1, spacing=1, scale=np.float32([1]), centre=np.int32([10]),
-                     questions=np.int32([[0, -1], [1, 0]]))
-    features = np.float32([[10, 12, 11, 15]])
-    assert view.numbers(features).tolist() == [[0, 2], [2, -1], [1, 4]]     # first number, rise to the next one
-    shared = TreeModel("shared_boosting", "classification", (1, 4, 1), (question(1, 0.0, [0, 1], [1, 0]),),
-                       np.int32([0, 0]), view=view)
-    assert shared.scores(features).tolist() == [[2, 1]]
+    features = np.float32([[10, 12, 11, 15], [12, 12, 10, 12]])
+    shared = TreeModel("shared_boosting", "classification", (1, 4, 1), (question(1, 11.0, [0, 1], [1, 0]),),
+                       np.int32([5, 0]), positions=3, step=1)
+    assert shared.scores(features).tolist() == [[7, 1], [7, 1]]     # inputs 1, 2 and 3: two of them are above 11
 
 
 def test_scores_must_fit_in_32_bits():
@@ -72,4 +69,3 @@ def test_model_file(tmp_path):
     content = json.loads(path.read_text(encoding="utf-8"))
     assert [content[key] for key in ("format", "name", "classes", "type")] == [1, "motor", ["off", "on"], "boosting"]
     assert content["trees"][0]["value"] == [[0, 0], [1, 2], [3, 4]]
-    assert "view" not in content
